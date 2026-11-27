@@ -37,21 +37,23 @@ func (s *PlayoutStatusSwap) Unmarshal(swap playout.StatusSwap) {
 }
 
 type PlayoutStatus struct {
-	ID          string            `json:"id"`
-	Address     string            `json:"url"`
-	Stream      uint64            `json:"stream" format:"uint64"`
-	Queue       uint64            `json:"queue" format:"uint64"`
-	AQueue      uint64            `json:"aqueue" format:"uint64"`
-	Dup         uint64            `json:"dup" format:"uint64"`
-	Drop        uint64            `json:"drop" format:"uint64"`
-	Enc         uint64            `json:"enc" format:"uint64"`
-	Looping     bool              `json:"looping"`
-	Duplicating bool              `json:"duplicating"`
-	GOP         string            `json:"gop"`
-	Debug       interface{}       `json:"debug"`
-	Input       PlayoutStatusIO   `json:"input"`
-	Output      PlayoutStatusIO   `json:"output"`
-	Swap        PlayoutStatusSwap `json:"swap"`
+	ID            string            `json:"id"`
+	Address       string            `json:"url"`
+	Stream        uint64            `json:"stream" format:"uint64"`
+	Queue         uint64            `json:"queue" format:"uint64"`
+	AQueue        uint64            `json:"aqueue" format:"uint64"`
+	Dup           uint64            `json:"dup" format:"uint64"`
+	Drop          uint64            `json:"drop" format:"uint64"`
+	Enc           uint64            `json:"enc" format:"uint64"`
+	Looping       bool              `json:"looping"`
+	LoopRequested bool              `json:"loop_requested"`          // Whether a loop has been requested
+	LoopEnd       int64             `json:"loop_end" format:"int64"` // Unix time in seconds when the requested loop ends by itself (0 = never)
+	Duplicating   bool              `json:"duplicating"`
+	GOP           string            `json:"gop"`
+	Debug         interface{}       `json:"debug"`
+	Input         PlayoutStatusIO   `json:"input"`
+	Output        PlayoutStatusIO   `json:"output"`
+	Swap          PlayoutStatusSwap `json:"swap"`
 }
 
 func (s *PlayoutStatus) Unmarshal(status playout.Status) {
@@ -64,6 +66,8 @@ func (s *PlayoutStatus) Unmarshal(status playout.Status) {
 	s.Drop = status.Drop
 	s.Enc = status.Enc
 	s.Looping = status.Looping
+	s.LoopRequested = status.LoopRequested
+	s.LoopEnd = status.LoopEnd
 	s.Duplicating = status.Duplicating
 	s.GOP = status.GOP
 	s.Debug = status.Debug

@@ -9,10 +9,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/datarhei/core/v16/encoding/json"
+	"github.com/datarhei/core/v16/http/api"
 	"github.com/datarhei/core/v16/http/mock"
 	"github.com/datarhei/core/v16/restream"
 	"github.com/datarhei/core/v16/restream/app"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,6 +45,12 @@ func (p *playoutServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.requests = append(p.requests, r.Method+" "+r.URL.RequestURI())
 	p.lock.Unlock()
 
+	if r.URL.Path == "/v1/status" {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"test","looping":true,"loop_requested":true,"loop_end":1795789104,"input":{"state":"running"}}`))
+		return
+	}
+
 	if r.URL.Query().Get("timeout") == "42" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -60,11 +69,11 @@ func (p *playoutServer) Requests() []string {
 	return requests
 }
 
-func TestPlayoutLoop(t *testing.T) {
+func getDummyPlayoutRouter(t *testing.T) (*echo.Echo, *playoutServer) {
 	playout := &playoutServer{}
 
 	server := httptest.NewServer(playout)
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	handler, err := getDummyRestreamHandler()
 	require.NoError(t, err)
@@ -75,7 +84,15 @@ func TestPlayoutLoop(t *testing.T) {
 	}
 
 	router := mock.DummyEcho()
+	router.GET("/:id/playout/:inputid/status", handler.PlayoutStatus)
+	router.GET("/:id/playout/:inputid/reopen", handler.PlayoutReopenInput)
 	router.PUT("/:id/playout/:inputid/loop", handler.PlayoutLoop)
+
+	return router, playout
+}
+
+func TestPlayoutLoop(t *testing.T) {
+	router, playout := getDummyPlayoutRouter(t)
 
 	loop := func(status int, inputid, body string) {
 		t.Helper()
@@ -103,4 +120,23 @@ func TestPlayoutLoop(t *testing.T) {
 	// Errors of the playout server are passed on
 	loop(http.StatusBadRequest, "in", `{"command":"start","timeout":42}`)
 	require.Equal(t, []string{"GET /v1/loop/start?timeout=42"}, playout.Requests())
+}
+
+func TestPlayoutStatus(t *testing.T) {
+	router, playout := getDummyPlayoutRouter(t)
+
+	// The requests are from $anon, who has a policy for the type "process"
+	response := mock.Request(t, http.StatusOK, router, "GET", "/test/playout/in/status", nil)
+	require.Equal(t, []string{"GET /v1/status"}, playout.Requests())
+
+	status := api.PlayoutStatus{}
+	require.NoError(t, json.Unmarshal(response.Raw, &status))
+	require.Equal(t, "test", status.ID)
+	require.True(t, status.Looping)
+	require.True(t, status.LoopRequested)
+	require.Equal(t, int64(1795789104), status.LoopEnd)
+	require.Equal(t, "running", status.Input.State)
+
+	mock.RequestEx(t, http.StatusNoContent, router, "GET", "/test/playout/in/reopen", nil, nil, false)
+	require.Equal(t, []string{"GET /v1/reopen"}, playout.Requests())
 }

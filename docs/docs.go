@@ -9404,6 +9404,15 @@ const docTemplate = `{
                 "input": {
                     "$ref": "#/definitions/api.PlayoutStatusIO"
                 },
+                "loop_end": {
+                    "description": "Unix time in seconds when the requested loop ends by itself (0 = never)",
+                    "type": "integer",
+                    "format": "int64"
+                },
+                "loop_requested": {
+                    "description": "Whether a loop has been requested",
+                    "type": "boolean"
+                },
                 "looping": {
                     "type": "boolean"
                 },

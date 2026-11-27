@@ -37,7 +37,7 @@ func (h *ProcessHandler) PlayoutStatus(c echo.Context) error {
 	user := util.DefaultContext(c, "user", "")
 	domain := util.DefaultQuery(c, "domain", "")
 
-	if !h.iam.Enforce(user, domain, "process:", id, "read") {
+	if !h.iam.Enforce(user, domain, "process", id, "read") {
 		return apierrors.Err(http.StatusForbidden, "")
 	}
 
@@ -106,7 +106,7 @@ func (h *ProcessHandler) PlayoutKeyframe(c echo.Context) error {
 	user := util.DefaultContext(c, "user", "")
 	domain := util.DefaultQuery(c, "domain", "")
 
-	if !h.iam.Enforce(user, domain, "process:", id, "read") {
+	if !h.iam.Enforce(user, domain, "process", id, "read") {
 		return apierrors.Err(http.StatusForbidden, "")
 	}
 
@@ -164,7 +164,7 @@ func (h *ProcessHandler) PlayoutEncodeErrorframe(c echo.Context) error {
 	user := util.DefaultContext(c, "user", "")
 	domain := util.DefaultQuery(c, "domain", "")
 
-	if !h.iam.Enforce(user, domain, "process:", id, "write") {
+	if !h.iam.Enforce(user, domain, "process", id, "write") {
 		return apierrors.Err(http.StatusForbidden, "")
 	}
 
@@ -219,7 +219,7 @@ func (h *ProcessHandler) PlayoutSetErrorframe(c echo.Context) error {
 	user := util.DefaultContext(c, "user", "")
 	domain := util.DefaultQuery(c, "domain", "")
 
-	if !h.iam.Enforce(user, domain, "process:", id, "write") {
+	if !h.iam.Enforce(user, domain, "process", id, "write") {
 		return apierrors.Err(http.StatusForbidden, "")
 	}
 
@@ -275,7 +275,7 @@ func (h *ProcessHandler) PlayoutReopenInput(c echo.Context) error {
 	user := util.DefaultContext(c, "user", "")
 	domain := util.DefaultQuery(c, "domain", "")
 
-	if !h.iam.Enforce(user, domain, "process:", id, "write") {
+	if !h.iam.Enforce(user, domain, "process", id, "write") {
 		return apierrors.Err(http.StatusForbidden, "Forbidden")
 	}
 
@@ -329,7 +329,7 @@ func (h *ProcessHandler) PlayoutSetStream(c echo.Context) error {
 	user := util.DefaultContext(c, "user", "")
 	domain := util.DefaultQuery(c, "domain", "")
 
-	if !h.iam.Enforce(user, domain, "process:", id, "write") {
+	if !h.iam.Enforce(user, domain, "process", id, "write") {
 		return apierrors.Err(http.StatusForbidden, "")
 	}
 
