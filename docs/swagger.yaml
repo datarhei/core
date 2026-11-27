@@ -1331,6 +1331,21 @@ definitions:
       value:
         type: number
     type: object
+  api.PlayoutLoopCommand:
+    properties:
+      command:
+        enum:
+        - start
+        - stop
+        type: string
+      timeout:
+        description: Seconds after which the loop ends by itself, only for start (0
+          = never)
+        format: uint64
+        type: integer
+    required:
+    - command
+    type: object
   api.PlayoutStatus:
     properties:
       aqueue:
@@ -7132,6 +7147,64 @@ paths:
       summary: Get the last keyframe
       tags:
       - v16.7.2
+  /api/v3/process/{id}/playout/{inputid}/loop:
+    put:
+      consumes:
+      - application/json
+      description: Start or stop looping the GOP and the audio of an input on request,
+        e.g. during maintenance of the camera. The loop can end by itself after a
+        timeout.
+      operationId: process-3-playout-loop
+      parameters:
+      - description: Process ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Process Input ID
+        in: path
+        name: inputid
+        required: true
+        type: string
+      - description: Process domain
+        in: query
+        name: domain
+        type: string
+      - description: Loop command
+        in: body
+        name: command
+        required: true
+        schema:
+          $ref: '#/definitions/api.PlayoutLoopCommand'
+      produces:
+      - text/plain
+      - application/json
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.Error'
+      security:
+      - ApiKeyAuth: []
+      summary: Start or stop looping an input
+      tags:
+      - v16.?.?
   /api/v3/process/{id}/playout/{inputid}/reopen:
     get:
       description: Close the current input stream such that it will be automatically

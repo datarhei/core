@@ -6002,6 +6002,91 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v3/process/{id}/playout/{inputid}/loop": {
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Start or stop looping the GOP and the audio of an input on request, e.g. during maintenance of the camera. The loop can end by itself after a timeout.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "text/plain",
+                    "application/json"
+                ],
+                "tags": [
+                    "v16.?.?"
+                ],
+                "summary": "Start or stop looping an input",
+                "operationId": "process-3-playout-loop",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Process ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Process Input ID",
+                        "name": "inputid",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Process domain",
+                        "name": "domain",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Loop command",
+                        "name": "command",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PlayoutLoopCommand"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v3/process/{id}/playout/{inputid}/reopen": {
             "get": {
                 "security": [
@@ -9264,6 +9349,26 @@ const docTemplate = `{
                 },
                 "value": {
                     "type": "number"
+                }
+            }
+        },
+        "api.PlayoutLoopCommand": {
+            "type": "object",
+            "required": [
+                "command"
+            ],
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "enum": [
+                        "start",
+                        "stop"
+                    ]
+                },
+                "timeout": {
+                    "description": "Seconds after which the loop ends by itself, only for start (0 = never)",
+                    "type": "integer",
+                    "format": "uint64"
                 }
             }
         },

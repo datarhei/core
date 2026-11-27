@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -358,6 +359,81 @@ func (h *ProcessHandler) PlayoutSetStream(c echo.Context) error {
 
 	// Read the whole response
 	data, err = io.ReadAll(response.Body)
+	if err != nil {
+		return apierrors.Err(http.StatusInternalServerError, "", "%s", err.Error())
+	}
+
+	return c.Blob(response.StatusCode, response.Header.Get("content-type"), data)
+}
+
+// PlayoutLoop starts or stops looping an input
+// @Summary Start or stop looping an input
+// @Description Start or stop looping the GOP and the audio of an input on request, e.g. during maintenance of the camera. The loop can end by itself after a timeout.
+// @Tags v16.?.?
+// @ID process-3-playout-loop
+// @Accept json
+// @Produce text/plain
+// @Produce json
+// @Param id path string true "Process ID"
+// @Param inputid path string true "Process Input ID"
+// @Param domain query string false "Process domain"
+// @Param command body api.PlayoutLoopCommand true "Loop command"
+// @Success 204 {string} string
+// @Failure 400 {object} apierrors.Error
+// @Failure 403 {object} apierrors.Error
+// @Failure 404 {object} apierrors.Error
+// @Failure 500 {object} apierrors.Error
+// @Security ApiKeyAuth
+// @Router /api/v3/process/{id}/playout/{inputid}/loop [put]
+func (h *ProcessHandler) PlayoutLoop(c echo.Context) error {
+	id := util.PathParam(c, "id")
+	inputid := util.PathParam(c, "inputid")
+	user := util.DefaultContext(c, "user", "")
+	domain := util.DefaultQuery(c, "domain", "")
+
+	if !h.iam.Enforce(user, domain, "process", id, "write") {
+		return apierrors.Err(http.StatusForbidden, "")
+	}
+
+	var command api.PlayoutLoopCommand
+
+	if err := util.ShouldBindJSON(c, &command); err != nil {
+		return apierrors.Err(http.StatusBadRequest, "", "invalid JSON: %s", err.Error())
+	}
+
+	var path string
+
+	switch command.Command {
+	case "start":
+		path = "/v1/loop/start"
+		if command.Timeout > 0 {
+			path += "?timeout=" + strconv.FormatUint(command.Timeout, 10)
+		}
+	case "stop":
+		path = "/v1/loop/stop"
+	default:
+		return apierrors.Err(http.StatusBadRequest, "", "unknown command provided: known commands are: start, stop")
+	}
+
+	tid := app.ProcessID{
+		ID:     id,
+		Domain: domain,
+	}
+
+	addr, err := h.restream.GetPlayout(tid, inputid)
+	if err != nil {
+		return apierrors.Err(http.StatusNotFound, "", "unknown process or input: %s", err.Error())
+	}
+
+	response, err := h.request(http.MethodGet, addr, path, "", nil)
+	if err != nil {
+		return apierrors.Err(http.StatusInternalServerError, "", "%s", err.Error())
+	}
+
+	defer response.Body.Close()
+
+	// Read the whole response
+	data, err := io.ReadAll(response.Body)
 	if err != nil {
 		return apierrors.Err(http.StatusInternalServerError, "", "%s", err.Error())
 	}

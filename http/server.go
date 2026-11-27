@@ -745,6 +745,7 @@ func (s *server) setRoutesV3(v3 *echo.Group) {
 			v3.POST("/process/:id/playout/:inputid/errorframe/*", s.v3handler.process.PlayoutSetErrorframe)
 
 			v3.PUT("/process/:id/playout/:inputid/stream", s.v3handler.process.PlayoutSetStream)
+			v3.PUT("/process/:id/playout/:inputid/loop", s.v3handler.process.PlayoutLoop)
 		}
 
 		// v3 Report

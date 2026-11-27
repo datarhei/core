@@ -16,6 +16,12 @@ func (i *PlayoutStatusIO) Unmarshal(io playout.StatusIO) {
 	i.Size = io.Size
 }
 
+// PlayoutLoopCommand is a command to start or stop looping an input of a process
+type PlayoutLoopCommand struct {
+	Command string `json:"command" validate:"required" enums:"start,stop" jsonschema:"enum=start,enum=stop"`
+	Timeout uint64 `json:"timeout" format:"uint64"` // Seconds after which the loop ends by itself, only for start (0 = never)
+}
+
 type PlayoutStatusSwap struct {
 	Address     string `json:"url"`
 	Status      string `json:"status"`
