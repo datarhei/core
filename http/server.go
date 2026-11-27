@@ -744,7 +744,6 @@ func (s *server) setRoutesV3(v3 *echo.Group) {
 			v3.PUT("/process/:id/playout/:inputid/errorframe/*", s.v3handler.process.PlayoutSetErrorframe)
 			v3.POST("/process/:id/playout/:inputid/errorframe/*", s.v3handler.process.PlayoutSetErrorframe)
 
-			v3.PUT("/process/:id/playout/:inputid/stream", s.v3handler.process.PlayoutSetStream)
 			v3.PUT("/process/:id/playout/:inputid/loop", s.v3handler.process.PlayoutLoop)
 		}
 
@@ -856,6 +855,8 @@ func (s *server) setRoutesV3(v3 *echo.Group) {
 		v3.GET("/cluster/process/:id/report", s.v3handler.cluster.ProcessGetReport)
 		v3.GET("/cluster/process/:id/metadata", s.v3handler.cluster.ProcessGetMetadata)
 		v3.GET("/cluster/process/:id/metadata/:key", s.v3handler.cluster.ProcessGetMetadata)
+		v3.GET("/cluster/process/:id/playout/:inputid/status", s.v3handler.cluster.PlayoutStatus)
+		v3.GET("/cluster/process/:id/playout/:inputid/keyframe/*", s.v3handler.cluster.PlayoutKeyframe)
 
 		v3.GET("/cluster/node", s.v3handler.cluster.NodeList)
 		v3.GET("/cluster/node/:id", s.v3handler.cluster.NodeGet)
@@ -884,6 +885,11 @@ func (s *server) setRoutesV3(v3 *echo.Group) {
 			v3.DELETE("/cluster/process/:id", s.v3handler.cluster.ProcessDelete)
 			v3.PUT("/cluster/process/:id/command", s.v3handler.cluster.ProcessSetCommand)
 			v3.PUT("/cluster/process/:id/metadata/:key", s.v3handler.cluster.ProcessSetMetadata)
+			v3.GET("/cluster/process/:id/playout/:inputid/reopen", s.v3handler.cluster.PlayoutReopenInput)
+			v3.GET("/cluster/process/:id/playout/:inputid/errorframe/encode", s.v3handler.cluster.PlayoutEncodeErrorframe)
+			v3.PUT("/cluster/process/:id/playout/:inputid/errorframe/*", s.v3handler.cluster.PlayoutSetErrorframe)
+			v3.POST("/cluster/process/:id/playout/:inputid/errorframe/*", s.v3handler.cluster.PlayoutSetErrorframe)
+			v3.PUT("/cluster/process/:id/playout/:inputid/loop", s.v3handler.cluster.PlayoutLoop)
 
 			v3.PUT("/cluster/reallocation", s.v3handler.cluster.Reallocation)
 

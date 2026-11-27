@@ -79,6 +79,13 @@ type RestClient interface {
 	ProcessMetadata(id app.ProcessID, key string) (api.Metadata, error)                       // GET /v3/process/{id}/metadata/{key}
 	ProcessMetadataSet(id app.ProcessID, key string, metadata api.Metadata) error             // PUT /v3/process/{id}/metadata/{key}
 
+	PlayoutStatus(id app.ProcessID, inputid string) (api.PlayoutStatus, error)          // GET /v3/process/{id}/playout/{inputid}/status
+	PlayoutKeyframe(id app.ProcessID, inputid, name string) ([]byte, error)             // GET /v3/process/{id}/playout/{inputid}/keyframe/{name}
+	PlayoutErrorframeEncode(id app.ProcessID, inputid string) error                     // GET /v3/process/{id}/playout/{inputid}/errorframe/encode
+	PlayoutSetErrorframe(id app.ProcessID, inputid, name string, data io.Reader) error  // PUT /v3/process/{id}/playout/{inputid}/errorframe/{name}
+	PlayoutReopenInput(id app.ProcessID, inputid string) error                          // GET /v3/process/{id}/playout/{inputid}/reopen
+	PlayoutLoop(id app.ProcessID, inputid string, command api.PlayoutLoopCommand) error // PUT /v3/process/{id}/playout/{inputid}/loop
+
 	RTMPChannels() ([]api.RTMPChannel, error) // GET /v3/rtmp
 	SRTChannels() ([]api.SRTChannel, error)   // GET /v3/srt
 	SRTChannelsRaw() ([]byte, error)          // GET /v3/srt

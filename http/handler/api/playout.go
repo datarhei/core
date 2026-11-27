@@ -307,65 +307,6 @@ func (h *ProcessHandler) PlayoutReopenInput(c echo.Context) error {
 	return c.Blob(response.StatusCode, response.Header.Get("content-type"), data)
 }
 
-// PlayoutSetStream replaces the current stream
-// @Summary Switch to a new stream
-// @Description Replace the current stream with the one from the given URL. The switch will only happen if the stream parameters match.
-// @Tags v16.7.2
-// @ID process-3-playout-stream
-// @Produce text/plain
-// @Produce json
-// @Accept text/plain
-// @Param id path string true "Process ID"
-// @Param inputid path string true "Process Input ID"
-// @Param url body string true "URL of the new stream"
-// @Success 204 {string} string
-// @Failure 404 {object} apierrors.Error
-// @Failure 500 {object} apierrors.Error
-// @Security ApiKeyAuth
-// @Router /api/v3/process/{id}/playout/{inputid}/stream [put]
-func (h *ProcessHandler) PlayoutSetStream(c echo.Context) error {
-	id := util.PathParam(c, "id")
-	inputid := util.PathParam(c, "inputid")
-	user := util.DefaultContext(c, "user", "")
-	domain := util.DefaultQuery(c, "domain", "")
-
-	if !h.iam.Enforce(user, domain, "process", id, "write") {
-		return apierrors.Err(http.StatusForbidden, "")
-	}
-
-	tid := app.ProcessID{
-		ID:     id,
-		Domain: domain,
-	}
-
-	addr, err := h.restream.GetPlayout(tid, inputid)
-	if err != nil {
-		return apierrors.Err(http.StatusNotFound, "", "unknown process or input: %s", err.Error())
-	}
-
-	data, err := io.ReadAll(c.Request().Body)
-	if err != nil {
-		return apierrors.Err(http.StatusBadRequest, "", "failed to read request body: %s", err.Error())
-	}
-
-	path := "/v1/stream"
-
-	response, err := h.request(http.MethodPut, addr, path, "text/plain", data)
-	if err != nil {
-		return apierrors.Err(http.StatusInternalServerError, "", "%s", err.Error())
-	}
-
-	defer response.Body.Close()
-
-	// Read the whole response
-	data, err = io.ReadAll(response.Body)
-	if err != nil {
-		return apierrors.Err(http.StatusInternalServerError, "", "%s", err.Error())
-	}
-
-	return c.Blob(response.StatusCode, response.Header.Get("content-type"), data)
-}
-
 // PlayoutLoop starts or stops looping an input
 // @Summary Start or stop looping an input
 // @Description Start or stop looping the GOP and the audio of an input on request, e.g. during maintenance of the camera. The loop can end by itself after a timeout.

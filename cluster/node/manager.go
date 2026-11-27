@@ -640,6 +640,60 @@ func (p *Manager) ProcessCommand(nodeid string, id app.ProcessID, command, reaso
 	return node.Core().ProcessCommand(id, command, reason)
 }
 
+func (p *Manager) PlayoutStatus(nodeid string, id app.ProcessID, inputid string) (api.PlayoutStatus, error) {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return api.PlayoutStatus{}, err
+	}
+
+	return node.Core().PlayoutStatus(id, inputid)
+}
+
+func (p *Manager) PlayoutKeyframe(nodeid string, id app.ProcessID, inputid, name string) ([]byte, error) {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return nil, err
+	}
+
+	return node.Core().PlayoutKeyframe(id, inputid, name)
+}
+
+func (p *Manager) PlayoutErrorframeEncode(nodeid string, id app.ProcessID, inputid string) error {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return err
+	}
+
+	return node.Core().PlayoutErrorframeEncode(id, inputid)
+}
+
+func (p *Manager) PlayoutSetErrorframe(nodeid string, id app.ProcessID, inputid, name string, data io.Reader) error {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return err
+	}
+
+	return node.Core().PlayoutSetErrorframe(id, inputid, name, data)
+}
+
+func (p *Manager) PlayoutReopenInput(nodeid string, id app.ProcessID, inputid string) error {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return err
+	}
+
+	return node.Core().PlayoutReopenInput(id, inputid)
+}
+
+func (p *Manager) PlayoutLoop(nodeid string, id app.ProcessID, inputid string, command api.PlayoutLoopCommand) error {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return err
+	}
+
+	return node.Core().PlayoutLoop(id, inputid, command)
+}
+
 func (p *Manager) ProcessProbe(nodeid string, id app.ProcessID) (api.Probe, error) {
 	node, err := p.NodeGet(nodeid)
 	if err != nil {

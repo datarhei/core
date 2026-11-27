@@ -504,6 +504,72 @@ func (n *Core) ProcessCommand(id app.ProcessID, command, reason string) error {
 	return client.ProcessCommand(id, command, reason)
 }
 
+func (n *Core) getClient() (client.RestClient, error) {
+	n.lock.RLock()
+	client := n.client
+	n.lock.RUnlock()
+
+	if client == nil {
+		return nil, ErrNoPeer
+	}
+
+	return client, nil
+}
+
+func (n *Core) PlayoutStatus(id app.ProcessID, inputid string) (api.PlayoutStatus, error) {
+	client, err := n.getClient()
+	if err != nil {
+		return api.PlayoutStatus{}, err
+	}
+
+	return client.PlayoutStatus(id, inputid)
+}
+
+func (n *Core) PlayoutKeyframe(id app.ProcessID, inputid, name string) ([]byte, error) {
+	client, err := n.getClient()
+	if err != nil {
+		return nil, err
+	}
+
+	return client.PlayoutKeyframe(id, inputid, name)
+}
+
+func (n *Core) PlayoutErrorframeEncode(id app.ProcessID, inputid string) error {
+	client, err := n.getClient()
+	if err != nil {
+		return err
+	}
+
+	return client.PlayoutErrorframeEncode(id, inputid)
+}
+
+func (n *Core) PlayoutSetErrorframe(id app.ProcessID, inputid, name string, data io.Reader) error {
+	client, err := n.getClient()
+	if err != nil {
+		return err
+	}
+
+	return client.PlayoutSetErrorframe(id, inputid, name, data)
+}
+
+func (n *Core) PlayoutReopenInput(id app.ProcessID, inputid string) error {
+	client, err := n.getClient()
+	if err != nil {
+		return err
+	}
+
+	return client.PlayoutReopenInput(id, inputid)
+}
+
+func (n *Core) PlayoutLoop(id app.ProcessID, inputid string, command api.PlayoutLoopCommand) error {
+	client, err := n.getClient()
+	if err != nil {
+		return err
+	}
+
+	return client.PlayoutLoop(id, inputid, command)
+}
+
 func (n *Core) ProcessDelete(id app.ProcessID, purge bool) error {
 	n.lock.RLock()
 	client := n.client
