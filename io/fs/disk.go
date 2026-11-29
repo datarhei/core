@@ -333,31 +333,56 @@ func (fs *diskFilesystem) ReadFile(path string) ([]byte, error) {
 func (fs *diskFilesystem) WriteFileReader(path string, r io.Reader) (int64, bool, error) {
 	path = fs.cleanPath(path)
 
-	replace := true
+	// If the path is a symlink, write to the file it points to, as
+	// writing through the symlink did before.
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if target, err := filepath.EvalSymlinks(path); err == nil {
+			path = target
+		}
+	}
 
-	dir := filepath.Dir(path)
+	dir, filename := filepath.Split(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return -1, false, fmt.Errorf("creating file failed: %w", err)
 	}
 
-	var f *os.File
-	var err error
+	replace := false
+	mode := os.FileMode(0644)
 
-	f, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
-	if err != nil {
-		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0644)
-		if err != nil {
-			return -1, false, fmt.Errorf("creating file failed: %w", err)
-		}
-
-		replace = false
+	if info, err := os.Stat(path); err == nil {
+		replace = true
+		mode = info.Mode().Perm()
 	}
 
-	defer f.Close()
-
-	size, err := f.ReadFrom(r)
+	// Write the data to a temporary file first and move it into place only after
+	// all data has been received. If reading the data fails (e.g. the upload got
+	// interrupted), the existing file stays untouched instead of being left
+	// truncated.
+	tmpfile, err := os.CreateTemp(dir, "."+filename+".tmp*")
 	if err != nil {
+		return -1, false, fmt.Errorf("creating file failed: %w", err)
+	}
+
+	tmpname := tmpfile.Name()
+	defer os.Remove(tmpname)
+
+	size, err := tmpfile.ReadFrom(r)
+	if err != nil {
+		tmpfile.Close()
 		return -1, false, fmt.Errorf("reading data failed: %w", err)
+	}
+
+	if err := tmpfile.Chmod(mode); err != nil {
+		tmpfile.Close()
+		return -1, false, fmt.Errorf("creating file failed: %w", err)
+	}
+
+	if err := tmpfile.Close(); err != nil {
+		return -1, false, fmt.Errorf("writing file failed: %w", err)
+	}
+
+	if err := fs.rename(tmpname, path); err != nil {
+		return -1, false, fmt.Errorf("writing file failed: %w", err)
 	}
 
 	fs.lastSizeCheck = time.Time{}
