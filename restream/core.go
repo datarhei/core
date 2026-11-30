@@ -1702,8 +1702,13 @@ func (r *restream) Probe(config *app.Config, timeout time.Duration) app.Probe {
 		command = append(command, "-i", input.Address)
 	}
 
-	logbuffer := log.NewBufferWriter(log.Ldebug, 1000)
-	logger := log.New("").WithOutput(logbuffer)
+	logger := r.logger.WithComponent("ProcessProbe").WithFields(log.Fields{
+		"id":        config.ID,
+		"owner":     config.Owner,
+		"reference": config.Reference,
+		"domain":    config.Domain,
+		"zone":      zone.NormalizeID(config.Zone),
+	})
 
 	prober := r.ffmpeg.NewProbeParser(logger)
 
@@ -1724,12 +1729,6 @@ func (r *restream) Probe(config *app.Config, timeout time.Duration) app.Probe {
 	})
 
 	if err != nil {
-		formatter := log.NewConsoleFormatter(false)
-
-		for _, e := range logbuffer.Events() {
-			probe.Log = append(probe.Log, strings.TrimSpace(formatter.String(e)))
-		}
-
 		probe.Log = append(probe.Log, err.Error())
 
 		return probe

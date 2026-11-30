@@ -18,6 +18,8 @@ type ProbeIO struct {
 	Coder    string      `json:"coder"`
 	Bitrate  json.Number `json:"bitrate_kbps" swaggertype:"number" jsonschema:"type=number"`
 	Duration json.Number `json:"duration_sec"  swaggertype:"number" jsonschema:"type=number"`
+	Profile  int         `json:"profile"`
+	Level    int         `json:"level"`
 
 	// video
 	FPS    json.Number `json:"fps" swaggertype:"number" jsonschema:"type=number"`
@@ -26,9 +28,10 @@ type ProbeIO struct {
 	Height uint64      `json:"height" format:"uint64"`
 
 	// audio
-	Sampling uint64 `json:"sampling_hz" format:"uint64"`
-	Layout   string `json:"layout"`
-	Channels uint64 `json:"channels" format:"uint64"`
+	Samplefmt string `json:"sample_fmt,omitempty"`
+	Sampling  uint64 `json:"sampling_hz" format:"uint64"`
+	Layout    string `json:"layout"`
+	Channels  uint64 `json:"channels" format:"uint64"`
 }
 
 func (i *ProbeIO) Unmarshal(io *app.ProbeIO) {

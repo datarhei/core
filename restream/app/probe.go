@@ -15,6 +15,8 @@ type ProbeIO struct {
 	Coder    string
 	Bitrate  float64 // kbit/s
 	Duration float64
+	Profile  int
+	Level    int
 
 	// Video
 	Pixfmt string
@@ -23,9 +25,10 @@ type ProbeIO struct {
 	FPS    float64
 
 	// Audio
-	Sampling uint64
-	Layout   string
-	Channels uint64
+	Samplefmt string
+	Sampling  uint64
+	Layout    string
+	Channels  uint64
 }
 
 func (p *ProbeIO) UnmarshalProber(pp *probe.ProbeIO) {
@@ -39,10 +42,13 @@ func (p *ProbeIO) UnmarshalProber(pp *probe.ProbeIO) {
 	p.Coder = pp.Coder
 	p.Bitrate = pp.Bitrate
 	p.Duration = pp.Duration
+	p.Profile = pp.Profile
+	p.Level = pp.Level
 	p.Pixfmt = pp.Pixfmt
 	p.Width = pp.Width
 	p.Height = pp.Height
 	p.FPS = pp.FPS
+	p.Samplefmt = pp.Samplefmt
 	p.Sampling = pp.Sampling
 	p.Layout = pp.Layout
 	p.Channels = pp.Channels
