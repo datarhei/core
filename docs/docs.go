@@ -9911,11 +9911,20 @@ const docTemplate = `{
                 "layout": {
                     "type": "string"
                 },
+                "level": {
+                    "type": "integer"
+                },
                 "pix_fmt": {
                     "type": "string"
                 },
-                "sampling_hz": {
+                "profile": {
+                    "type": "integer"
+                },
+                "sample_fmt": {
                     "description": "audio",
+                    "type": "string"
+                },
+                "sampling_hz": {
                     "type": "integer",
                     "format": "uint64"
                 },
