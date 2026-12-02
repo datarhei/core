@@ -14,11 +14,26 @@ type Filesystem interface {
 	fs.Filesystem
 }
 
+// clusterProxy gives access to the files of the nodes in the cluster
+type clusterProxy interface {
+	// ID returns the ID of the local node
+	ID() string
+
+	// MediaGetNodeID returns the ID of the node with the newest version of a file
+	MediaGetNodeID(prefix, path string) (string, error)
+
+	// NodeFilesystemGetFileInfo returns the size and the last modification time of a file on a node
+	NodeFilesystemGetFileInfo(nodeid, prefix, path string) (int64, time.Time, error)
+
+	// NodeFilesystemGetFile returns the contents of a file on a node, starting at the offset
+	NodeFilesystemGetFile(nodeid, prefix, path string, offset int64) (io.ReadCloser, error)
+}
+
 type filesystem struct {
 	fs.Filesystem
 
 	name  string
-	proxy *node.Manager
+	proxy clusterProxy
 }
 
 func NewClusterFS(name string, fs fs.Filesystem, proxy *node.Manager) Filesystem {
@@ -26,6 +41,10 @@ func NewClusterFS(name string, fs fs.Filesystem, proxy *node.Manager) Filesystem
 		return fs
 	}
 
+	return newClusterFS(name, fs, proxy)
+}
+
+func newClusterFS(name string, fs fs.Filesystem, proxy clusterProxy) Filesystem {
 	f := &filesystem{
 		Filesystem: fs,
 		name:       name,
@@ -35,21 +54,26 @@ func NewClusterFS(name string, fs fs.Filesystem, proxy *node.Manager) Filesystem
 	return f
 }
 
+// Open opens the newest version of the file in the cluster. If the newest version is on the local
+// node, it is opened from the local filesystem. Otherwise, it is read from the node that has it.
 func (cfs *filesystem) Open(path string) fs.File {
-	// Check if the file is locally available
-	//if file := fs.Filesystem.Open(path); file != nil {
-	//	return file
-	//}
+	nodeid, err := cfs.proxy.MediaGetNodeID(cfs.name, path)
+	if err != nil {
+		return nil
+	}
 
-	// Check if the file is available in the cluster
-	size, lastModified, err := cfs.proxy.FilesystemGetFileInfo(cfs.name, path)
+	if nodeid == cfs.proxy.ID() {
+		return cfs.Filesystem.Open(path)
+	}
+
+	size, lastModified, err := cfs.proxy.NodeFilesystemGetFileInfo(nodeid, cfs.name, path)
 	if err != nil {
 		return nil
 	}
 
 	file := &file{
 		getFile: func(offset int64) (io.ReadCloser, error) {
-			return cfs.proxy.FilesystemGetFile(cfs.name, path, offset)
+			return cfs.proxy.NodeFilesystemGetFile(nodeid, cfs.name, path, offset)
 		},
 		name:         path,
 		size:         size,

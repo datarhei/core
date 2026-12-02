@@ -103,9 +103,15 @@ func (r *restclient) FilesystemAddFile(storage, path string, data io.Reader) err
 		path = "/" + path
 	}
 
-	_, err := r.stream(context.Background(), "PUT", "/v3/fs/"+url.PathEscape(storage)+path, nil, nil, "application/data", data)
+	body, err := r.stream(context.Background(), "PUT", "/v3/fs/"+url.PathEscape(storage)+path, nil, nil, "application/data", data)
+	if err != nil {
+		return err
+	}
 
-	return err
+	// Read and close the response, otherwise the connection stays open
+	io.Copy(io.Discard, body)
+
+	return body.Close()
 }
 
 func (r *restclient) FilesystemOperation(operation, dst, src string, ratelimit uint64) error {

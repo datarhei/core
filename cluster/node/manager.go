@@ -309,6 +309,50 @@ func (p *Manager) FilesystemGetFileInfo(prefix, path string) (int64, time.Time, 
 	return size, lastModified, nil
 }
 
+// ID returns the ID of the local node.
+func (p *Manager) ID() string {
+	return p.id
+}
+
+// MediaGetNodeID returns the ID of the node that has the newest version of the file.
+func (p *Manager) MediaGetNodeID(prefix, path string) (string, error) {
+	id, err := p.cache.Get(prefix + ":" + path)
+	if err == nil {
+		if _, err := p.NodeGet(id); err == nil {
+			return id, nil
+		}
+	}
+
+	id, err = p.getNodeIDForMedia(prefix, path)
+	if err != nil {
+		return "", err
+	}
+
+	p.cache.Put(prefix+":"+path, id, 2*time.Second)
+
+	return id, nil
+}
+
+// NodeFilesystemGetFileInfo returns the size and the last modification time of a file on the given node.
+func (p *Manager) NodeFilesystemGetFileInfo(nodeid, prefix, path string) (int64, time.Time, error) {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+
+	return node.Core().FilesystemGetFileInfo(prefix, path)
+}
+
+// NodeFilesystemGetFile returns the contents of a file on the given node, starting at the offset.
+func (p *Manager) NodeFilesystemGetFile(nodeid, prefix, path string, offset int64) (io.ReadCloser, error) {
+	node, err := p.NodeGet(nodeid)
+	if err != nil {
+		return nil, err
+	}
+
+	return node.Core().FilesystemGetFile(prefix, path, offset)
+}
+
 type mediaInfo struct {
 	nodeid       string
 	lastModified time.Time
@@ -376,20 +420,10 @@ func (p *Manager) getNodeIDForMedia(prefix, path string) (string, error) {
 }
 
 func (p *Manager) getNodeForMedia(prefix, path string) (*Node, error) {
-	id, err := p.cache.Get(prefix + ":" + path)
-	if err == nil {
-		node, err := p.NodeGet(id)
-		if err == nil {
-			return node, nil
-		}
-	}
-
-	id, err = p.getNodeIDForMedia(prefix, path)
+	id, err := p.MediaGetNodeID(prefix, path)
 	if err != nil {
 		return nil, err
 	}
-
-	p.cache.Put(prefix+":"+path, id, 2*time.Second)
 
 	return p.NodeGet(id)
 }
