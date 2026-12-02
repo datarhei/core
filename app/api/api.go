@@ -1667,7 +1667,7 @@ func (a *api) start(ctx context.Context) error {
 
 			var err error
 
-			err = a.sidecarserver.ListenAndServe()
+			err = listenAndServe(a.sidecarserver, false, "", "")
 			if err != nil && err != gohttp.ErrServerClosed {
 				err = fmt.Errorf("HTTP sidecar server: %w", err)
 			} else {
@@ -1781,7 +1781,7 @@ func (a *api) start(ctx context.Context) error {
 
 		if cfg.TLS.Enable {
 			logger.Info().Log("Server started")
-			err = a.mainserver.ListenAndServeTLS(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+			err = listenAndServe(a.mainserver, true, cfg.TLS.CertFile, cfg.TLS.KeyFile)
 			if err != nil && err != gohttp.ErrServerClosed {
 				err = fmt.Errorf("HTTPS server: %w", err)
 			} else {
@@ -1789,7 +1789,7 @@ func (a *api) start(ctx context.Context) error {
 			}
 		} else {
 			logger.Info().Log("Server started")
-			err = a.mainserver.ListenAndServe()
+			err = listenAndServe(a.mainserver, false, "", "")
 			if err != nil && err != gohttp.ErrServerClosed {
 				err = fmt.Errorf("HTTP server: %w", err)
 			} else {
@@ -2082,4 +2082,35 @@ func backupMemFS(target, source fs.Filesystem, patterns []string) error {
 	}
 
 	return nil
+}
+
+// httpWriteTimeout is the time after which a write to a client of the API fails if the client
+// doesn't read anymore. Otherwise, the connection would stay open with full buffers as long as the
+// client keeps it open, e.g. for event streams or files.
+const httpWriteTimeout = 30 * time.Second
+
+// listenAndServe is like ListenAndServe and ListenAndServeTLS of the server, but writes to a connection
+// fail if they don't make any progress within httpWriteTimeout.
+func listenAndServe(server *gohttp.Server, tls bool, certFile, keyFile string) error {
+	addr := server.Addr
+	if addr == "" {
+		if tls {
+			addr = ":https"
+		} else {
+			addr = ":http"
+		}
+	}
+
+	listener, err := gonet.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+
+	listener = net.NewWriteTimeoutListener(listener, httpWriteTimeout)
+
+	if tls {
+		return server.ServeTLS(listener, certFile, keyFile)
+	}
+
+	return server.Serve(listener)
 }
