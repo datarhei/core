@@ -720,11 +720,12 @@ func (r *restream) onBeforeStart(cfg *app.Config) func([]string) ([]string, erro
 			selectedGPU = 0
 		}
 
-		if t, hasTask := r.tasks.LoadUnsafe(cfg.ProcessID()); hasTask {
-			t.SetHWDevice(selectedGPU)
-		} else {
+		t, hasTask := r.tasks.LoadUnsafe(cfg.ProcessID())
+		if !hasTask {
 			return []string{}, fmt.Errorf("process with the ID '%s' not found", cfg.ProcessID())
 		}
+
+		t.SetHWDevice(selectedGPU)
 
 		if selectedGPU == -1 && hasPlaceholder(cfg, r.replace, "hwdevice") {
 			return []string{}, fmt.Errorf("no hwdevice found, either not available or no resources requested")
@@ -739,6 +740,10 @@ func (r *restream) onBeforeStart(cfg *app.Config) func([]string) ([]string, erro
 		if err != nil {
 			return []string{}, err
 		}
+
+		// Keep the config of this start such that the inputs and outputs that ffmpeg
+		// reports can be mapped to their IDs.
+		t.SetStartConfig(config)
 
 		return config.CreateCommand(), nil
 	}

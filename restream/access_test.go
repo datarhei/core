@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/datarhei/core/v16/event"
 	"github.com/datarhei/core/v16/restream/app"
 	"github.com/datarhei/core/v16/restream/replace"
 
@@ -108,4 +109,66 @@ func TestRestartResolvesReferences(t *testing.T) {
 	requireCommandContains(t, rs, "b", "http://alice:pw2@localhost/memfs/a.txt")
 
 	require.NoError(t, rs.StopProcess(app.ProcessID{ID: "b"}))
+}
+
+// progressEventIDs returns the IDs that the task assigns to an input and an output with the given
+// addresses in a progress event
+func progressEventIDs(task *task, input, output string) (string, string) {
+	e := task.RewriteEvent(&event.ProcessEvent{
+		Type: "progress",
+		Progress: &event.ProcessProgress{
+			Input:  []event.ProcessProgressInput{{URL: input}},
+			Output: []event.ProcessProgressOutput{{URL: output}},
+		},
+	}).(*event.ProcessEvent)
+
+	return e.Progress.Input[0].ID, e.Progress.Output[0].ID
+}
+
+func TestStartConfigMapsIDs(t *testing.T) {
+	password := &atomic.Value{}
+	password.Store("pw1")
+
+	rs := getAccessRestreamer(t, password)
+
+	process := getDummyProcess()
+	process.Owner = "bob"
+	process.Output[0].Address = "{memfs}/out.m3u8"
+
+	require.NoError(t, rs.AddProcess(process))
+
+	task, ok := rs.tasks.LoadUnsafe(app.ProcessID{ID: process.ID})
+	require.True(t, ok)
+
+	input := process.Input[0].Address
+	output := "http://bob:pw1@localhost/memfs/out.m3u8"
+
+	// Before the first start, only addresses without placeholders are known
+	inputID, outputID := progressEventIDs(task, input, output)
+	require.Equal(t, process.Input[0].ID, inputID)
+	require.Equal(t, "", outputID)
+
+	require.NoError(t, rs.StartProcess(app.ProcessID{ID: process.ID}))
+	requireCommandContains(t, rs, process.ID, output)
+
+	// The config of the start has the placeholders resolved, as ffmpeg reports the addresses
+	config := task.startConfig.Load()
+	require.NotNil(t, config)
+	require.Equal(t, output, config.Output[0].Address)
+	require.Equal(t, "{memfs}/out.m3u8", task.config.Output[0].Address)
+
+	inputID, outputID = progressEventIDs(task, input, output)
+	require.Equal(t, process.Input[0].ID, inputID)
+	require.Equal(t, process.Output[0].ID, outputID)
+
+	// A restart with new credentials maps the new addresses
+	password.Store("pw2")
+
+	require.NoError(t, rs.RestartProcess(app.ProcessID{ID: process.ID}))
+	requireCommandContains(t, rs, process.ID, "http://bob:pw2@localhost/memfs/out.m3u8")
+
+	_, outputID = progressEventIDs(task, input, "http://bob:pw2@localhost/memfs/out.m3u8")
+	require.Equal(t, process.Output[0].ID, outputID)
+
+	require.NoError(t, rs.StopProcess(app.ProcessID{ID: process.ID}))
 }

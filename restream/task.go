@@ -31,6 +31,10 @@ type task struct {
 	usesDisk  bool            // Whether this task uses the disk
 	hwdevice  *atomic.Int32   // Index of the GPU this task uses
 	metadata  map[string]any  // Metadata of the process
+
+	// Process config of the last start with all placeholders and references resolved, as
+	// used for the command line
+	startConfig *atomic.Pointer[app.Config]
 }
 
 func NewTask(process *app.Process, logger log.Logger) *task {
@@ -47,6 +51,8 @@ func NewTask(process *app.Process, logger log.Logger) *task {
 		logger:    logger,
 		hwdevice:  &atomic.Int32{},
 		metadata:  nil,
+
+		startConfig: &atomic.Pointer[app.Config]{},
 	}
 
 	return t
@@ -179,11 +185,11 @@ func (t *task) State() (*app.State, error) {
 	state.Progress.UnmarshalParser(&progress)
 
 	for i, io := range state.Progress.Input {
-		state.Progress.Input[i].ID = t.config.InputIDFromAddress(io.URL)
+		state.Progress.Input[i].ID = t.inputID(io.URL)
 	}
 
 	for i, io := range state.Progress.Output {
-		state.Progress.Output[i].ID = t.config.OutputIDFromAddress(io.URL)
+		state.Progress.Output[i].ID = t.outputID(io.URL)
 	}
 
 	state.PID = status.PID
@@ -223,11 +229,11 @@ func (t *task) Report() (*app.Report, error) {
 		e := &report.History[i]
 
 		for i, io := range e.Progress.Input {
-			e.Progress.Input[i].ID = t.config.InputIDFromAddress(io.URL)
+			e.Progress.Input[i].ID = t.inputID(io.URL)
 		}
 
 		for i, io := range e.Progress.Output {
-			e.Progress.Output[i].ID = t.config.OutputIDFromAddress(io.URL)
+			e.Progress.Output[i].ID = t.outputID(io.URL)
 		}
 	}
 
@@ -316,6 +322,36 @@ func (t *task) Limit(cpu, memory, gpu bool) bool {
 	t.ffmpeg.Limit(cpu, memory, gpu)
 
 	return true
+}
+
+// SetStartConfig sets the config of a process start, with all placeholders and references
+// resolved. Its addresses are the ones that ffmpeg reports in its progress.
+func (t *task) SetStartConfig(config *app.Config) {
+	t.startConfig.Store(config)
+}
+
+// inputID returns the ID of the input with the address as reported by ffmpeg. The address
+// is looked up in the config of the last start. If it's not there, e.g. for an entry in the
+// report history from before a reload, it's looked up in the config of the task.
+func (t *task) inputID(address string) string {
+	if config := t.startConfig.Load(); config != nil {
+		if id := config.InputIDFromAddress(address); len(id) != 0 {
+			return id
+		}
+	}
+
+	return t.config.InputIDFromAddress(address)
+}
+
+// outputID returns the ID of the output with the address as reported by ffmpeg, like inputID.
+func (t *task) outputID(address string) string {
+	if config := t.startConfig.Load(); config != nil {
+		if id := config.OutputIDFromAddress(address); len(id) != 0 {
+			return id
+		}
+	}
+
+	return t.config.OutputIDFromAddress(address)
 }
 
 func (t *task) SetHWDevice(index int) {
@@ -417,12 +453,12 @@ func (t *task) RewriteEvent(e event.Event) event.Event {
 
 	if pe.Progress != nil {
 		for i, io := range pe.Progress.Input {
-			pe.Progress.Input[i].ID = t.config.InputIDFromAddress(io.URL)
+			pe.Progress.Input[i].ID = t.inputID(io.URL)
 			pe.Progress.Input[i].URL = ""
 		}
 
 		for i, io := range pe.Progress.Output {
-			pe.Progress.Output[i].ID = t.config.OutputIDFromAddress(io.URL)
+			pe.Progress.Output[i].ID = t.outputID(io.URL)
 			pe.Progress.Output[i].URL = ""
 		}
 	}
