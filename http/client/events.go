@@ -30,21 +30,7 @@ func (r *restclient) LogEvents(ctx context.Context, filters api.LogEventFilters)
 
 	channel := make(chan api.LogEventRaw, 128)
 
-	go func(stream io.ReadCloser, ch chan<- api.LogEventRaw) {
-		defer stream.Close()
-		defer close(channel)
-
-		scanner := bufio.NewScanner(stream)
-		scanner.Split(bufio.ScanLines)
-
-		for scanner.Scan() {
-			data := bytes.Clone(scanner.Bytes())
-
-			ch <- data
-		}
-
-		_ = scanner.Err()
-	}(stream, channel)
+	go readEvents(ctx, stream, channel)
 
 	return channel, nil
 }
@@ -65,8 +51,8 @@ func (r *restclient) MediaEvents(ctx context.Context, storage, pattern string) (
 	channel := make(chan api.MediaEvent, 128)
 
 	go func(stream io.ReadCloser, ch chan<- api.MediaEvent) {
-		defer stream.Close()
 		defer close(channel)
+		defer stream.Close()
 
 		decoder := json.NewDecoder(stream)
 
@@ -84,7 +70,11 @@ func (r *restclient) MediaEvents(ctx context.Context, storage, pattern string) (
 				continue
 			}
 
-			ch <- event
+			select {
+			case ch <- event:
+			case <-ctx.Done():
+				return
+			}
 
 			if event.Action == "" || event.Action == "error" {
 				return
@@ -112,21 +102,36 @@ func (r *restclient) ProcessEvents(ctx context.Context, filters api.ProcessEvent
 
 	channel := make(chan api.ProcessEventRaw, 128)
 
-	go func(stream io.ReadCloser, ch chan<- api.ProcessEventRaw) {
-		defer stream.Close()
-		defer close(channel)
-
-		scanner := bufio.NewScanner(stream)
-		scanner.Split(bufio.ScanLines)
-
-		for scanner.Scan() {
-			data := bytes.Clone(scanner.Bytes())
-
-			ch <- data
-		}
-
-		_ = scanner.Err()
-	}(stream, channel)
+	go readEvents(ctx, stream, channel)
 
 	return channel, nil
+}
+
+// readEvents sends each line of the stream as an event to the channel, until the stream ends or the
+// context is cancelled. Lines can be of any length. Afterwards, the stream and the channel are closed.
+func readEvents[T ~[]byte](ctx context.Context, stream io.ReadCloser, ch chan<- T) {
+	defer close(ch)
+	defer stream.Close()
+
+	reader := bufio.NewReader(stream)
+
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil && len(line) == 0 {
+			return
+		}
+
+		line = bytes.TrimSuffix(line, []byte{'\n'})
+		line = bytes.TrimSuffix(line, []byte{'\r'})
+
+		select {
+		case ch <- T(line):
+		case <-ctx.Done():
+			return
+		}
+
+		if err != nil {
+			return
+		}
+	}
 }

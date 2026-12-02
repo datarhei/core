@@ -836,10 +836,16 @@ func (r *restclient) request(req *http.Request) (int, io.ReadCloser, error) {
 	contentEncoding := resp.Header.Get("Content-Encoding")
 
 	if contentEncoding == "gzip" {
-		reader, err = gzip.NewReader(resp.Body)
+		gzip, err := gzip.NewReader(resp.Body)
 		if err != nil {
 			resp.Body.Close()
 			return -1, nil, err
+		}
+
+		reader = &decodingReadCloser{
+			Reader: gzip,
+			close:  gzip.Close,
+			body:   resp.Body,
 		}
 	} else if contentEncoding == "zstd" {
 		zstd, err := zstd.NewReader(resp.Body)
@@ -848,10 +854,37 @@ func (r *restclient) request(req *http.Request) (int, io.ReadCloser, error) {
 			return -1, nil, err
 		}
 
-		reader = zstd.IOReadCloser()
+		reader = &decodingReadCloser{
+			Reader: zstd,
+			close: func() error {
+				zstd.Close()
+				return nil
+			},
+			body: resp.Body,
+		}
 	}
 
 	return resp.StatusCode, reader, nil
+}
+
+// decodingReadCloser reads the decoded body of a response. Closing it closes the decoder and the
+// body of the response. The decoders don't close the body by themselves, which would leave the
+// connection open, and the server would keep writing into it if the body hasn't been fully read.
+type decodingReadCloser struct {
+	io.Reader
+
+	close func() error
+	body  io.ReadCloser
+}
+
+func (r *decodingReadCloser) Close() error {
+	err := r.close()
+
+	if berr := r.body.Close(); err == nil {
+		err = berr
+	}
+
+	return err
 }
 
 func (r *restclient) stream(ctx context.Context, method, path string, query *url.Values, header http.Header, contentType string, data io.Reader) (io.ReadCloser, error) {
