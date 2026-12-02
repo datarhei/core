@@ -467,10 +467,10 @@ func (fs *memFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int)
 	})
 
 	if replace {
-		fs.events.Publish(event.NewMediaEvent("update", newFile.name))
+		fs.events.Publish(event.NewMediaEventWithTime("update", newFile.name, newFile.lastMod))
 		logger.Debug().Log("Replaced file")
 	} else {
-		fs.events.Publish(event.NewMediaEvent("create", newFile.name))
+		fs.events.Publish(event.NewMediaEventWithTime("create", newFile.name, newFile.lastMod))
 		logger.Debug().Log("Added file")
 	}
 
@@ -527,7 +527,7 @@ func (fs *memFilesystem) AppendFileReader(path string, r io.Reader, sizeHint int
 		"size_bytes":     fs.currentSize,
 	}).Log("Appended to file")
 
-	fs.events.Publish(event.NewMediaEvent("update", file.name))
+	fs.events.Publish(event.NewMediaEventWithTime("update", file.name, file.lastMod))
 
 	return size, nil
 }
@@ -607,11 +607,19 @@ func (fs *memFilesystem) Rename(src, dst string) error {
 		return ErrNotExist
 	}
 
-	dstFile, replace := fs.storage.Store(dst, srcFile)
+	// Store the file under its new name. A new file is created such that the stored
+	// file is not modified while others might read it.
+	renamedFile := &memFile{
+		memFileInfo: srcFile.memFileInfo,
+		data:        srcFile.data,
+	}
+	renamedFile.name = dst
+
+	dstFile, replace := fs.storage.Store(dst, renamedFile)
 	if replace {
-		fs.events.Publish(event.NewMediaEvent("update", dst))
+		fs.events.Publish(event.NewMediaEventWithTime("update", dst, srcFile.lastMod))
 	} else {
-		fs.events.Publish(event.NewMediaEvent("create", dst))
+		fs.events.Publish(event.NewMediaEventWithTime("create", dst, srcFile.lastMod))
 	}
 	fs.storage.Delete(src)
 
@@ -655,6 +663,7 @@ func (fs *memFilesystem) Copy(src, dst string) error {
 		return ErrNotExist
 	}
 
+	file.name = dst
 	file.lastMod = time.Now()
 
 	replacedFile, replace := fs.storage.Store(dst, file)
@@ -662,14 +671,14 @@ func (fs *memFilesystem) Copy(src, dst string) error {
 	if !replace {
 		fs.dirs.Add(dst)
 
-		fs.events.Publish(event.NewMediaEvent("create", dst))
+		fs.events.Publish(event.NewMediaEventWithTime("create", dst, file.lastMod))
 	}
 
 	fs.sizeLock.Lock()
 	defer fs.sizeLock.Unlock()
 
 	if replace {
-		fs.events.Publish(event.NewMediaEvent("update", dst))
+		fs.events.Publish(event.NewMediaEventWithTime("update", dst, file.lastMod))
 		replacedFile.Close()
 		fs.currentSize -= replacedFile.size
 	}
@@ -962,6 +971,17 @@ func (fs *memFilesystem) MediaList() []string {
 
 	for _, file := range files {
 		list = append(list, file.Name())
+	}
+
+	return list
+}
+
+func (fs *memFilesystem) MediaFiles() []event.MediaFile {
+	files := fs.List("/", ListOptions{})
+	list := make([]event.MediaFile, 0, len(files))
+
+	for _, file := range files {
+		list = append(list, event.MediaFile{Name: file.Name(), LastModified: file.ModTime()})
 	}
 
 	return list

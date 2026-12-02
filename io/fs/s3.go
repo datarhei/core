@@ -695,6 +695,10 @@ func (fs *s3Filesystem) MediaList() []string {
 	return nil
 }
 
+func (fs *s3Filesystem) MediaFiles() []event.MediaFile {
+	return nil
+}
+
 type s3FileInfo struct {
 	name         string
 	size         int64

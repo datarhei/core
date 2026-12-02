@@ -1256,6 +1256,10 @@ definitions:
     properties:
       action:
         type: string
+      files:
+        items:
+          $ref: '#/definitions/api.MediaEventFile'
+        type: array
       name:
         type: string
       names:
@@ -1263,6 +1267,14 @@ definitions:
           type: string
         type: array
       ts:
+        type: integer
+    type: object
+  api.MediaEventFile:
+    properties:
+      name:
+        type: string
+      ts:
+        description: Time of the last modification in milliseconds since the epoch
         type: integer
     type: object
   api.MetricsDescription:

@@ -15,7 +15,6 @@ import (
 	"github.com/datarhei/core/v16/http/api"
 	apierrors "github.com/datarhei/core/v16/http/errors"
 	"github.com/datarhei/core/v16/http/handler/util"
-	"github.com/datarhei/core/v16/slices"
 
 	"github.com/labstack/echo/v4"
 )
@@ -271,26 +270,30 @@ func (h *EventsHandler) MediaEvents(c echo.Context) error {
 	enc := json.NewEncoder(res)
 	enc.SetIndent("", "")
 
+	// The list contains the names of the files for older clients, and the names together with
+	// the time of their last modification.
 	createList := func() api.MediaEvent {
-		list := mediaSource.MediaList()
+		list := mediaSource.MediaFiles()
 
-		if compiledPattern != nil {
-			names := []string{}
+		names := make([]string, 0, len(list))
+		files := make([]api.MediaEventFile, 0, len(list))
 
-			for _, l := range list {
-				if !compiledPattern.Match(l) {
-					continue
-				}
-
-				names = append(names, l)
+		for _, l := range list {
+			if compiledPattern != nil && !compiledPattern.Match(l.Name) {
+				continue
 			}
 
-			list = names
+			names = append(names, l.Name)
+			files = append(files, api.MediaEventFile{
+				Name:      l.Name,
+				Timestamp: l.LastModified.UnixMilli(),
+			})
 		}
 
 		event := api.MediaEvent{
 			Action:    "list",
-			Names:     slices.Copy(list),
+			Names:     names,
+			Files:     files,
 			Timestamp: time.Now().UnixMilli(),
 		}
 

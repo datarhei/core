@@ -202,10 +202,17 @@ func (ef *LogEventFilter) Compile() error {
 }
 
 type MediaEvent struct {
-	Action    string   `json:"action"`
-	Name      string   `json:"name,omitempty"`
-	Names     []string `json:"names,omitempty"`
-	Timestamp int64    `json:"ts"`
+	Action    string           `json:"action"`
+	Name      string           `json:"name,omitempty"`
+	Names     []string         `json:"names,omitempty"`
+	Files     []MediaEventFile `json:"files,omitempty"`
+	Timestamp int64            `json:"ts"`
+}
+
+// MediaEventFile is a file in a list of media with the time of its last modification.
+type MediaEventFile struct {
+	Name      string `json:"name"`
+	Timestamp int64  `json:"ts"` // Time of the last modification in milliseconds since the epoch
 }
 
 func (p *MediaEvent) Unmarshal(e event.Event) bool {
@@ -217,6 +224,7 @@ func (p *MediaEvent) Unmarshal(e event.Event) bool {
 	p.Action = evt.Action
 	p.Name = evt.Name
 	p.Names = nil
+	p.Files = nil
 	p.Timestamp = evt.Timestamp.UnixMilli()
 
 	return true

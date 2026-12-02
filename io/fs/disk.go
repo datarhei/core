@@ -370,9 +370,9 @@ func (fs *diskFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int
 	fs.lastSizeCheck = time.Time{}
 
 	if replace {
-		fs.events.Publish(event.NewMediaEvent("update", path))
+		fs.publish("update", path)
 	} else {
-		fs.events.Publish(event.NewMediaEvent("create", path))
+		fs.publish("create", path)
 	}
 
 	return size, !replace, nil
@@ -403,15 +403,22 @@ func (fs *diskFilesystem) WriteFileSafe(path string, data []byte) (int64, bool, 
 	}
 
 	replace := false
-	if _, err := fs.Stat(path); err == nil {
+	if _, err := os.Stat(path); err == nil {
 		replace = true
 	}
 
-	if err := fs.rename(tmpfile.Name(), path); err != nil {
+	// Move without events, because the temporary file is not part of this filesystem
+	if err := fs.move(tmpfile.Name(), path); err != nil {
 		return -1, false, err
 	}
 
 	fs.lastSizeCheck = time.Time{}
+
+	if replace {
+		fs.publish("update", path)
+	} else {
+		fs.publish("create", path)
+	}
 
 	return int64(size), !replace, nil
 }
@@ -438,7 +445,7 @@ func (fs *diskFilesystem) AppendFileReader(path string, r io.Reader, sizeHint in
 
 	fs.lastSizeCheck = time.Time{}
 
-	fs.events.Publish(event.NewMediaEvent("update", path))
+	fs.publish("update", path)
 
 	return size, nil
 }
@@ -455,6 +462,19 @@ func (fs *diskFilesystem) rename(src, dst string) error {
 		return nil
 	}
 
+	if err := fs.move(src, dst); err != nil {
+		return err
+	}
+
+	fs.publish("create", dst)
+	fs.publish("remove", src)
+
+	return nil
+}
+
+// move moves the file src to dst without publishing any events. src and dst are
+// paths in the host filesystem.
+func (fs *diskFilesystem) move(src, dst string) error {
 	dir, _ := filepath.Split(dst)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("failed to create destination directory: %s: %w", dir, err)
@@ -462,25 +482,19 @@ func (fs *diskFilesystem) rename(src, dst string) error {
 
 	// First try to rename the file
 	if err := os.Rename(src, dst); err == nil {
-		fs.events.Publish(event.NewMediaEvent("create", dst))
-		fs.events.Publish(event.NewMediaEvent("remove", src))
 		return nil
 	}
 
 	// If renaming the file fails, copy the data
-	if err := fs.copy(src, dst); err != nil {
+	if err := fs.copyFile(src, dst); err != nil {
 		os.Remove(dst)
 		return fmt.Errorf("failed to copy files: %w", err)
 	}
-
-	fs.events.Publish(event.NewMediaEvent("create", dst))
 
 	if err := os.Remove(src); err != nil {
 		os.Remove(dst)
 		return fmt.Errorf("failed to remove source file: %w", err)
 	}
-
-	fs.events.Publish(event.NewMediaEvent("remove", src))
 
 	return nil
 }
@@ -493,6 +507,18 @@ func (fs *diskFilesystem) Copy(src, dst string) error {
 }
 
 func (fs *diskFilesystem) copy(src, dst string) error {
+	if err := fs.copyFile(src, dst); err != nil {
+		return err
+	}
+
+	fs.publish("create", dst)
+
+	return nil
+}
+
+// copyFile copies the file src to dst without publishing any events. src and dst are
+// paths in the host filesystem.
+func (fs *diskFilesystem) copyFile(src, dst string) error {
 	source, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("failed to open source file: %w", err)
@@ -520,8 +546,6 @@ func (fs *diskFilesystem) copy(src, dst string) error {
 	source.Close()
 
 	fs.lastSizeCheck = time.Time{}
-
-	fs.events.Publish(event.NewMediaEvent("create", dst))
 
 	return nil
 }
@@ -575,7 +599,7 @@ func (fs *diskFilesystem) Remove(path string) int64 {
 
 	fs.lastSizeCheck = time.Time{}
 
-	fs.events.Publish(event.NewMediaEvent("remove", path))
+	fs.publish("remove", path)
 
 	return size
 }
@@ -643,7 +667,7 @@ func (fs *diskFilesystem) RemoveList(path string, options ListOptions) ([]string
 		if err := os.Remove(path); err == nil {
 			files = append(files, name)
 			size += info.Size()
-			fs.events.Publish(event.NewMediaEvent("remove", path))
+			fs.publish("remove", path)
 		}
 	})
 
@@ -793,6 +817,31 @@ func (fs *diskFilesystem) cleanPath(path string) string {
 	return filepath.Join(fs.root, filepath.Clean(path))
 }
 
+// eventName returns the name of the file at path, a path in the host filesystem, as List
+// reports it, i.e. relative to the root of the filesystem.
+func (fs *diskFilesystem) eventName(path string) string {
+	name := strings.TrimPrefix(path, fs.root)
+	if len(name) == 0 || name[0] != os.PathSeparator {
+		name = string(os.PathSeparator) + name
+	}
+
+	return name
+}
+
+// publish publishes a media event for the file at path, a path in the host filesystem. The
+// timestamp is the time of the last modification of the file, or now for a removed file.
+func (fs *diskFilesystem) publish(action, path string) {
+	timestamp := time.Now()
+
+	if action != "remove" {
+		if info, err := os.Stat(path); err == nil {
+			timestamp = info.ModTime()
+		}
+	}
+
+	fs.events.Publish(event.NewMediaEventWithTime(action, fs.eventName(path), timestamp))
+}
+
 func (fs *diskFilesystem) Events() (<-chan event.Event, event.CancelFunc, error) {
 	ch, cancel := fs.events.Subscribe()
 
@@ -805,6 +854,17 @@ func (fs *diskFilesystem) MediaList() []string {
 
 	for _, file := range files {
 		list = append(list, file.Name())
+	}
+
+	return list
+}
+
+func (fs *diskFilesystem) MediaFiles() []event.MediaFile {
+	files := fs.List("/", ListOptions{})
+	list := make([]event.MediaFile, 0, len(files))
+
+	for _, file := range files {
+		list = append(list, event.MediaFile{Name: file.Name(), LastModified: file.ModTime()})
 	}
 
 	return list

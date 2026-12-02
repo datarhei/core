@@ -40,11 +40,19 @@ func (m *Media) remove(name string) {
 	delete(m.media, name)
 }
 
-func (m *Media) set(name []string, timestamp int64) {
+// set replaces the list of files. If files are given, the time of their last modification is used.
+// Otherwise, all names get the same timestamp. This is the case for older nodes.
+func (m *Media) set(names []string, files []api.MediaEventFile, timestamp int64) {
 	media := map[string]int64{}
 
-	for _, n := range name {
-		media[n] = timestamp
+	if len(files) != 0 {
+		for _, f := range files {
+			media[f.Name] = f.Timestamp
+		}
+	} else {
+		for _, n := range names {
+			media[n] = timestamp
+		}
 	}
 
 	m.lock.Lock()
@@ -402,7 +410,7 @@ func (n *Core) mediaEvents(ctx context.Context, storage string) {
 				case "remove":
 					m.remove(e.Name)
 				case "list":
-					m.set(e.Names, e.Timestamp)
+					m.set(e.Names, e.Files, e.Timestamp)
 				}
 			}
 		}

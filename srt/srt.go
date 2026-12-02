@@ -669,3 +669,17 @@ func (s *server) MediaList() []string {
 
 	return list
 }
+
+// MediaFiles returns the names of all channels. They are live, therefore the time of
+// their last modification is now.
+func (s *server) MediaFiles() []event.MediaFile {
+	now := time.Now()
+	channels := s.MediaList()
+	files := make([]event.MediaFile, 0, len(channels))
+
+	for _, name := range channels {
+		files = append(files, event.MediaFile{Name: name, LastModified: now})
+	}
+
+	return files
+}

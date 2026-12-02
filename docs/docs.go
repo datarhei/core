@@ -9616,6 +9616,12 @@ const docTemplate = `{
                 "action": {
                     "type": "string"
                 },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.MediaEventFile"
+                    }
+                },
                 "name": {
                     "type": "string"
                 },
@@ -9626,6 +9632,18 @@ const docTemplate = `{
                     }
                 },
                 "ts": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.MediaEventFile": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "ts": {
+                    "description": "Time of the last modification in milliseconds since the epoch",
                     "type": "integer"
                 }
             }
