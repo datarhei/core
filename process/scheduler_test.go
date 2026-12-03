@@ -8,6 +8,8 @@ import (
 )
 
 func TestSchedulerPointInTime(t *testing.T) {
+	t.Parallel()
+
 	s, err := NewScheduler("2023-03-20T11:06:39Z")
 	require.NoError(t, err)
 
@@ -26,6 +28,8 @@ func TestSchedulerPointInTime(t *testing.T) {
 }
 
 func TestSchedulerCron(t *testing.T) {
+	t.Parallel()
+
 	s, err := NewScheduler("* * * * *")
 	require.NoError(t, err)
 

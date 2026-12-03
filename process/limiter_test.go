@@ -1,8 +1,8 @@
 package process
 
 import (
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/resources"
@@ -37,299 +37,139 @@ func (p *proc) Cancel()        {}
 func (p *proc) Suspend() error { return nil }
 func (p *proc) Resume() error  { return nil }
 
-func TestCPULimit(t *testing.T) {
-	lock := sync.Mutex{}
+// limitTime starts a limiter for a process whose usage exceeds the limits, and returns how long
+// it takes until the limiter reports that a limit is exceeded. It runs with the fake clock of
+// synctest, such that waiting for the limiter takes no real time. The test fails if the limiter
+// doesn't report within the timeout. With enable, the limits can be enabled after the start,
+// e.g. for the soft mode.
+func limitTime(t *testing.T, config LimiterConfig, timeout time.Duration, enable func(l Limiter)) time.Duration {
+	var elapsed time.Duration
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		limited := make(chan struct{}, 1)
 
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
+		// The limiter reports at every check as long as a limit is exceeded
+		config.OnLimit = func(float64, uint64, float64, float64, float64, uint64) {
+			select {
+			case limited <- struct{}{}:
+			default:
+			}
+		}
 
-		l, _ := NewLimiter(LimiterConfig{
-			CPU: 42,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
+		l, err := NewLimiter(config)
+		require.NoError(t, err)
+
+		start := time.Now()
 
 		l.Start(&proc{})
 		defer l.Stop()
 
-		wg.Wait()
+		if enable != nil {
+			enable(l)
+		}
 
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
+		select {
+		case <-limited:
+			elapsed = time.Since(start)
+		case <-time.After(timeout):
+			require.Fail(t, "the limiter didn't report the exceeded limit", "within %s", timeout)
+		}
+	})
 
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
+	t.Logf("limited after %s", elapsed)
 
-		return done
-	}, 2*time.Second, 100*time.Millisecond)
+	return elapsed
+}
+
+func TestCPULimit(t *testing.T) {
+	t.Parallel()
+
+	elapsed := limitTime(t, LimiterConfig{
+		CPU: 42,
+	}, 2*time.Second, nil)
+
+	require.LessOrEqual(t, elapsed, 2*time.Second)
 }
 
 func TestCPULimitWaitFor(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
+	elapsed := limitTime(t, LimiterConfig{
+		CPU:     42,
+		WaitFor: 3 * time.Second,
+	}, 10*time.Second, nil)
 
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			CPU:     42,
-			WaitFor: 3 * time.Second,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 10*time.Second, 1*time.Second)
+	// The limit must be exceeded for at least the time to wait for, and it's checked every second
+	require.GreaterOrEqual(t, elapsed, 3*time.Second)
+	require.LessOrEqual(t, elapsed, 5*time.Second)
 }
 
 func TestMemoryLimit(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
+	elapsed := limitTime(t, LimiterConfig{
+		Memory: 42,
+	}, 2*time.Second, nil)
 
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			Memory: 42,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 2*time.Second, 100*time.Millisecond)
+	require.LessOrEqual(t, elapsed, 2*time.Second)
 }
 
 func TestMemoryLimitWaitFor(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
+	elapsed := limitTime(t, LimiterConfig{
+		Memory:  42,
+		WaitFor: 3 * time.Second,
+	}, 10*time.Second, nil)
 
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			Memory:  42,
-			WaitFor: 3 * time.Second,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 10*time.Second, 1*time.Second)
+	require.GreaterOrEqual(t, elapsed, 3*time.Second)
+	require.LessOrEqual(t, elapsed, 5*time.Second)
 }
 
 func TestGPUMemoryLimit(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
+	elapsed := limitTime(t, LimiterConfig{
+		GPUMemory: 42,
+	}, 2*time.Second, nil)
 
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			GPUMemory: 42,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 2*time.Second, 100*time.Millisecond)
+	require.LessOrEqual(t, elapsed, 2*time.Second)
 }
 
 func TestGPUMemoryLimitWaitFor(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
+	elapsed := limitTime(t, LimiterConfig{
+		GPUMemory: 42,
+		WaitFor:   3 * time.Second,
+	}, 10*time.Second, nil)
 
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			GPUMemory: 42,
-			WaitFor:   3 * time.Second,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 10*time.Second, 1*time.Second)
+	require.GreaterOrEqual(t, elapsed, 3*time.Second)
+	require.LessOrEqual(t, elapsed, 5*time.Second)
 }
 
 func TestMemoryLimitSoftMode(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
-
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			Memory: 42,
-			Mode:   LimitModeSoft,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
+	elapsed := limitTime(t, LimiterConfig{
+		Memory: 42,
+		Mode:   LimitModeSoft,
+	}, 2*time.Second, func(l Limiter) {
 		l.Limit(false, true, false)
+	})
 
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 2*time.Second, 100*time.Millisecond)
+	require.LessOrEqual(t, elapsed, 2*time.Second)
 }
 
 func TestGPUMemoryLimitSoftMode(t *testing.T) {
-	lock := sync.Mutex{}
+	t.Parallel()
 
-	lock.Lock()
-	done := false
-	lock.Unlock()
-
-	go func() {
-		wg := sync.WaitGroup{}
-		wg.Add(1)
-
-		l, _ := NewLimiter(LimiterConfig{
-			GPUMemory: 42,
-			Mode:      LimitModeSoft,
-			OnLimit: func(float64, uint64, float64, float64, float64, uint64) {
-				wg.Done()
-			},
-		})
-
-		l.Start(&proc{})
-		defer l.Stop()
-
+	elapsed := limitTime(t, LimiterConfig{
+		GPUMemory: 42,
+		Mode:      LimitModeSoft,
+	}, 2*time.Second, func(l Limiter) {
 		l.Limit(false, false, true)
+	})
 
-		wg.Wait()
-
-		lock.Lock()
-		done = true
-		lock.Unlock()
-	}()
-
-	require.Eventually(t, func() bool {
-		lock.Lock()
-		defer lock.Unlock()
-
-		return done
-	}, 2*time.Second, 100*time.Millisecond)
+	require.LessOrEqual(t, elapsed, 2*time.Second)
 }

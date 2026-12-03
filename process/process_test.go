@@ -8,23 +8,48 @@ import (
 	"testing"
 	"time"
 
+	mockresources "github.com/datarhei/core/v16/internal/mock/resources"
 	"github.com/datarhei/core/v16/internal/testhelper"
 	"github.com/datarhei/core/v16/math/rand"
 	"github.com/datarhei/core/v16/resources"
-	"github.com/datarhei/core/v16/resources/psutil"
 	"github.com/stretchr/testify/require"
 )
 
+// newResources returns resources with fixed values. The tests don't depend on the actual
+// resource usage, and real resources take about two seconds until they report values.
 func newResources() resources.Resources {
-	util, _ := psutil.New("", nil)
-	res, _ := resources.New(resources.Config{
-		PSUtil: util,
-	})
+	return mockresources.New()
+}
 
-	return res
+var helperBinaries sync.Map // name -> func() (string, error)
+
+// buildBinary builds the helper program with the given name only once, such that
+// tests that run in parallel don't build it at the same time.
+func buildBinary(name string) (string, error) {
+	build, _ := helperBinaries.LoadOrStore(name, sync.OnceValues(func() (string, error) {
+		return testhelper.BuildBinary(name)
+	}))
+
+	return build.(func() (string, error))()
+}
+
+// periodicScheduler schedules a start at every multiple of interval, like a cron
+// pattern, but with an interval of seconds instead of minutes.
+type periodicScheduler struct {
+	interval time.Duration
+}
+
+func (s *periodicScheduler) Next() (time.Duration, error) {
+	return s.NextAfter(time.Now())
+}
+
+func (s *periodicScheduler) NextAfter(after time.Time) (time.Duration, error) {
+	return after.Truncate(s.interval).Add(s.interval).Sub(after), nil
 }
 
 func TestProcess(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary: "sleep",
 		Args: []string{
@@ -57,6 +82,8 @@ func TestProcess(t *testing.T) {
 }
 
 func TestReconnectProcess(t *testing.T) {
+	t.Parallel()
+
 	wg := sync.WaitGroup{}
 	wg.Add(1)
 
@@ -110,6 +137,8 @@ func TestReconnectProcess(t *testing.T) {
 }
 
 func TestStaleProcess(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary: "sleep",
 		Args: []string{
@@ -132,6 +161,8 @@ func TestStaleProcess(t *testing.T) {
 }
 
 func TestStaleReconnectProcess(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary: "sleep",
 		Args: []string{
@@ -163,6 +194,8 @@ func TestStaleReconnectProcess(t *testing.T) {
 }
 
 func TestNonExistingProcess(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary: "sloop",
 		Args: []string{
@@ -188,6 +221,8 @@ func TestNonExistingProcess(t *testing.T) {
 }
 
 func TestNonExistingReconnectProcess(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary: "sloop",
 		Args: []string{
@@ -213,6 +248,8 @@ func TestNonExistingReconnectProcess(t *testing.T) {
 }
 
 func TestProcessFailed(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary: "sleep",
 		Args: []string{
@@ -235,7 +272,9 @@ func TestProcessFailed(t *testing.T) {
 }
 
 func TestFFmpegWaitStop(t *testing.T) {
-	binary, err := testhelper.BuildBinary("sigintwait")
+	t.Parallel()
+
+	binary, err := buildBinary("sigintwait")
 	require.NoError(t, err, "Failed to build helper program")
 
 	p, _ := New(Config{
@@ -268,7 +307,9 @@ func TestFFmpegWaitStop(t *testing.T) {
 }
 
 func TestFFmpegKill(t *testing.T) {
-	binary, err := testhelper.BuildBinary("sigint")
+	t.Parallel()
+
+	binary, err := buildBinary("sigint")
 	require.NoError(t, err, "Failed to build helper program")
 
 	p, _ := New(Config{
@@ -296,7 +337,9 @@ func TestFFmpegKill(t *testing.T) {
 }
 
 func TestProcessForceKill(t *testing.T) {
-	binary, err := testhelper.BuildBinary("ignoresigint")
+	t.Parallel()
+
+	binary, err := buildBinary("ignoresigint")
 	require.NoError(t, err, "Failed to build helper program")
 
 	p, _ := New(Config{
@@ -332,7 +375,9 @@ func TestProcessForceKill(t *testing.T) {
 }
 
 func TestProcessDuration(t *testing.T) {
-	binary, err := testhelper.BuildBinary("sigint")
+	t.Parallel()
+
+	binary, err := buildBinary("sigint")
 	require.NoError(t, err, "Failed to build helper program")
 
 	p, err := New(Config{
@@ -379,6 +424,8 @@ func TestProcessDuration(t *testing.T) {
 }
 
 func TestProcessSchedulePointInTime(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	s, err := NewScheduler(now.Add(5 * time.Second).Format(time.RFC3339))
 	require.NoError(t, err)
@@ -421,6 +468,8 @@ func TestProcessSchedulePointInTime(t *testing.T) {
 }
 
 func TestProcessSchedulePointInTimeGone(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	s, err := NewScheduler(now.Add(-5 * time.Second).Format(time.RFC3339))
 	require.NoError(t, err)
@@ -462,6 +511,8 @@ func TestProcessSchedulePointInTimeGone(t *testing.T) {
 }
 
 func TestProcessScheduleCronNoNext(t *testing.T) {
+	t.Parallel()
+
 	// There's no 30th of February
 	s, err := NewScheduler("0 0 30 2 *")
 	require.NoError(t, err)
@@ -489,13 +540,16 @@ func TestProcessScheduleCronNoNext(t *testing.T) {
 }
 
 func TestProcessScheduleCron(t *testing.T) {
-	s, err := NewScheduler("* * * * *")
-	require.NoError(t, err)
+	t.Parallel()
+
+	// A periodic schedule like "* * * * *", but every 3 seconds instead of every minute. Parsing
+	// cron patterns is tested with the scheduler.
+	s := &periodicScheduler{interval: 3 * time.Second}
 
 	p, _ := New(Config{
 		Binary: "sleep",
 		Args: []string{
-			"5",
+			"1",
 		},
 		Reconnect: false,
 		Scheduler: s,
@@ -506,7 +560,7 @@ func TestProcessScheduleCron(t *testing.T) {
 	require.Equal(t, "stop", status.Order)
 	require.Equal(t, "finished", status.State)
 
-	err = p.Start()
+	err := p.Start()
 	require.NoError(t, err)
 
 	status = p.Status()
@@ -514,7 +568,7 @@ func TestProcessScheduleCron(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		return p.Status().State == "running"
-	}, 60*time.Second, 500*time.Millisecond)
+	}, 10*time.Second, 100*time.Millisecond)
 
 	require.Eventually(t, func() bool {
 		return p.Status().State == "finished"
@@ -526,6 +580,8 @@ func TestProcessScheduleCron(t *testing.T) {
 }
 
 func TestProcessDelayNoScheduler(t *testing.T) {
+	t.Parallel()
+
 	p, _ := New(Config{
 		Binary:         "sleep",
 		Reconnect:      false,
@@ -562,6 +618,8 @@ func TestProcessDelayNoScheduler(t *testing.T) {
 }
 
 func TestProcessDelaySchedulerNoReconnect(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	s, err := NewScheduler(now.Add(5 * time.Second).Format(time.RFC3339))
 	require.NoError(t, err)
@@ -608,6 +666,8 @@ func TestProcessDelaySchedulerNoReconnect(t *testing.T) {
 }
 
 func TestProcessDelaySchedulerReconnect(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	s, err := NewScheduler(now.Add(5 * time.Second).Format(time.RFC3339))
 	require.NoError(t, err)
@@ -672,6 +732,8 @@ func TestProcessDelaySchedulerReconnect(t *testing.T) {
 }
 
 func TestProcessCallbacks(t *testing.T) {
+	t.Parallel()
+
 	var args []string
 	onBeforeStart := false
 	onStart := false
@@ -750,6 +812,8 @@ func TestProcessCallbacks(t *testing.T) {
 }
 
 func TestProcessCallbacksOnBeforeStart(t *testing.T) {
+	t.Parallel()
+
 	parser := NewBufferParser()
 	p, err := New(Config{
 		Binary: "sleep",
