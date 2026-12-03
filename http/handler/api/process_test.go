@@ -661,6 +661,16 @@ func TestSearchReportHistory(t *testing.T) {
 
 	require.Equal(t, 2, len(r))
 
+	// The first process exited before the second, such that it's not found from the exit of the second
+	response = mock.Request(t, http.StatusOK, router, "GET", "/report/process?from="+strconv.FormatInt(time2, 10), nil)
+
+	r = []api.ProcessReportSearchResult{}
+	err = json.Unmarshal(response.Raw, &r)
+	require.NoError(t, err)
+
+	require.Equal(t, 1, len(r))
+	require.Equal(t, time2, r[0].ExitedAt)
+
 	response = mock.Request(t, http.StatusOK, router, "GET", "/report/process?to="+strconv.FormatInt(time2, 10), nil)
 
 	r = []api.ProcessReportSearchResult{}
