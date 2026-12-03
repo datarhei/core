@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/process"
@@ -177,113 +178,123 @@ func TestParserLastLogLine(t *testing.T) {
 }
 
 func TestParserLogHistory(t *testing.T) {
-	parser := New(Config{
-		LogLines:   20,
-		LogHistory: 5,
-	}).(*parser)
+	synctest.Test(t, func(t *testing.T) {
+		parser := New(Config{
+			LogLines:   20,
+			LogHistory: 5,
+		}).(*parser)
 
-	for i := 0; i < 7; i++ {
-		parser.Parse([]byte("bla"))
+		// Stop the goroutine for the events, otherwise it remains in the bubble
+		defer parser.Destroy()
 
-		parser.prelude.done = true
-		parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+		for i := 0; i < 7; i++ {
+			parser.Parse([]byte("bla"))
+
+			parser.prelude.done = true
+			parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+
+			history := parser.ReportHistory()
+			require.Equal(t, int(math.Min(float64(i), 5)), len(history))
+
+			parser.Stop("finished", process.Usage{})
+			parser.ResetStats()
+
+			time.Sleep(time.Second)
+		}
 
 		history := parser.ReportHistory()
-		require.Equal(t, int(math.Min(float64(i), 5)), len(history))
+		require.Equal(t, 5, len(history))
 
-		parser.Stop("finished", process.Usage{})
-		parser.ResetStats()
+		for i := 0; i < 5; i++ {
+			require.Equal(t, "finished", history[i].ExitState)
+			require.Equal(t, "bla", history[i].Log[0].Data)
+			require.Equal(t, "bla", history[i].Prelude[0])
 
-		time.Sleep(time.Second)
-	}
+			d, _ := time.ParseDuration("3m58s440ms")
+			require.Equal(t, Progress{
+				Started:   true,
+				Frame:     5968,
+				FPS:       5968. / 30, // is calculated with averager
+				Quantizer: 19.4,
+				Size:      453632,
+				Time:      d.Seconds(),
+				Bitrate:   443. * 1024 * 8 / 30, // is calculated with averager
+				Speed:     0.999,
+				Drop:      3522,
+				Dup:       87463,
+			}, history[i].Progress)
 
-	history := parser.ReportHistory()
-	require.Equal(t, 5, len(history))
-
-	for i := 0; i < 5; i++ {
-		require.Equal(t, "finished", history[i].ExitState)
-		require.Equal(t, "bla", history[i].Log[0].Data)
-		require.Equal(t, "bla", history[i].Prelude[0])
-
-		d, _ := time.ParseDuration("3m58s440ms")
-		require.Equal(t, Progress{
-			Started:   true,
-			Frame:     5968,
-			FPS:       5968. / 30, // is calculated with averager
-			Quantizer: 19.4,
-			Size:      453632,
-			Time:      d.Seconds(),
-			Bitrate:   443. * 1024 * 8 / 30, // is calculated with averager
-			Speed:     0.999,
-			Drop:      3522,
-			Dup:       87463,
-		}, history[i].Progress)
-
-		if i != 0 {
-			require.Greater(t, history[i].CreatedAt, history[i-1].ExitedAt)
+			if i != 0 {
+				require.Greater(t, history[i].CreatedAt, history[i-1].ExitedAt)
+			}
 		}
-	}
+	})
 }
 
 func TestParserImportLogHistory(t *testing.T) {
-	parser := New(Config{
-		LogLines:   20,
-		LogHistory: 5,
-	}).(*parser)
+	synctest.Test(t, func(t *testing.T) {
+		parser := New(Config{
+			LogLines:   20,
+			LogHistory: 5,
+		}).(*parser)
 
-	for i := 0; i < 7; i++ {
-		parser.Parse([]byte("bla"))
+		// Stop the goroutine for the events, otherwise it remains in the bubble
+		defer parser.Destroy()
 
-		parser.prelude.done = true
-		parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+		for i := 0; i < 7; i++ {
+			parser.Parse([]byte("bla"))
+
+			parser.prelude.done = true
+			parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+
+			history := parser.ReportHistory()
+			require.Equal(t, int(math.Min(float64(i), 5)), len(history))
+
+			parser.Stop("finished", process.Usage{})
+			parser.ResetStats()
+
+			time.Sleep(time.Second)
+		}
 
 		history := parser.ReportHistory()
-		require.Equal(t, int(math.Min(float64(i), 5)), len(history))
 
-		parser.Stop("finished", process.Usage{})
-		parser.ResetStats()
+		for i, h := range history {
+			h.Prelude[0] = "blubb"
+			h.ExitState = "nothing"
+			h.Progress.Frame = 42
 
-		time.Sleep(time.Second)
-	}
-
-	history := parser.ReportHistory()
-
-	for i, h := range history {
-		h.Prelude[0] = "blubb"
-		h.ExitState = "nothing"
-		h.Progress.Frame = 42
-
-		history[i] = h
-	}
-
-	parser.ImportReportHistory(history[:3])
-
-	history = parser.ReportHistory()
-	require.Equal(t, 3, len(history))
-
-	for i := 0; i < 3; i++ {
-		require.Equal(t, "nothing", history[i].ExitState)
-		require.Equal(t, "bla", history[i].Log[0].Data)
-		require.Equal(t, "blubb", history[i].Prelude[0])
-
-		d, _ := time.ParseDuration("3m58s440ms")
-		require.Equal(t, Progress{
-			Started:   true,
-			Frame:     42,
-			FPS:       5968. / 30, // is calculated with averager
-			Quantizer: 19.4,
-			Size:      453632,
-			Time:      d.Seconds(),
-			Bitrate:   443. * 1024 * 8 / 30, // is calculated with averager
-			Speed:     0.999,
-			Drop:      3522,
-			Dup:       87463,
-		}, history[i].Progress)
-
-		if i != 0 {
-			require.Greater(t, history[i].CreatedAt, history[i-1].ExitedAt)
+			history[i] = h
 		}
-	}
+
+		parser.ImportReportHistory(history[:3])
+
+		history = parser.ReportHistory()
+		require.Equal(t, 3, len(history))
+
+		for i := 0; i < 3; i++ {
+			require.Equal(t, "nothing", history[i].ExitState)
+			require.Equal(t, "bla", history[i].Log[0].Data)
+			require.Equal(t, "blubb", history[i].Prelude[0])
+
+			d, _ := time.ParseDuration("3m58s440ms")
+			require.Equal(t, Progress{
+				Started:   true,
+				Frame:     42,
+				FPS:       5968. / 30, // is calculated with averager
+				Quantizer: 19.4,
+				Size:      453632,
+				Time:      d.Seconds(),
+				Bitrate:   443. * 1024 * 8 / 30, // is calculated with averager
+				Speed:     0.999,
+				Drop:      3522,
+				Dup:       87463,
+			}, history[i].Progress)
+
+			if i != 0 {
+				require.Greater(t, history[i].CreatedAt, history[i-1].ExitedAt)
+			}
+		}
+	})
 }
 
 func TestParserLogHistoryLength(t *testing.T) {
@@ -395,87 +406,101 @@ func TestParserLogMinimalHistoryLengthWithoutFullHistory(t *testing.T) {
 }
 
 func TestParserLogHistorySearch(t *testing.T) {
-	parser := New(Config{
-		LogLines:   20,
-		LogHistory: 5,
-	}).(*parser)
+	synctest.Test(t, func(t *testing.T) {
+		parser := New(Config{
+			LogLines:   20,
+			LogHistory: 5,
+		}).(*parser)
 
-	parser.Parse([]byte("foo"))
+		// Stop the goroutine for the events, otherwise it remains in the bubble
+		defer parser.Destroy()
 
-	parser.prelude.done = true
-	parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+		parser.Parse([]byte("foo"))
 
-	parser.Stop("finished", process.Usage{})
+		parser.prelude.done = true
+		parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
 
-	parser.ResetStats()
+		// A process runs for a while before it exits
+		time.Sleep(time.Millisecond)
 
-	time.Sleep(2 * time.Second)
+		parser.Stop("finished", process.Usage{})
 
-	parser.ResetLog()
+		parser.ResetStats()
 
-	parser.Parse([]byte("bar"))
+		time.Sleep(2 * time.Second)
 
-	parser.prelude.done = true
-	parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+		parser.ResetLog()
 
-	parser.Stop("finished", process.Usage{})
+		parser.Parse([]byte("bar"))
 
-	parser.ResetStats()
+		parser.prelude.done = true
+		parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
 
-	time.Sleep(2 * time.Second)
+		// A process runs for a while before it exits
+		time.Sleep(time.Millisecond)
 
-	parser.ResetLog()
+		parser.Stop("finished", process.Usage{})
 
-	parser.Parse([]byte("foobar"))
+		parser.ResetStats()
 
-	parser.prelude.done = true
-	parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
+		time.Sleep(2 * time.Second)
 
-	parser.Stop("failed", process.Usage{})
+		parser.ResetLog()
 
-	res := parser.SearchReportHistory("", nil, nil)
-	require.Equal(t, 3, len(res))
+		parser.Parse([]byte("foobar"))
 
-	times := []time.Time{
-		time.Unix(res[0].CreatedAt.Unix(), 0),
-		time.Unix(res[1].CreatedAt.Unix(), 0),
-		time.Unix(res[2].CreatedAt.Unix(), 0),
-	}
+		parser.prelude.done = true
+		parser.Parse([]byte("frame= 5968 fps= 25 q=19.4 size=443kB time=00:03:58.44 bitrate=5632kbits/s speed=0.999x skip=9733 drop=3522 dup=87463"))
 
-	res = parser.SearchReportHistory("finished", nil, nil)
-	require.Equal(t, 2, len(res))
+		// A process runs for a while before it exits
+		time.Sleep(time.Millisecond)
 
-	res = parser.SearchReportHistory("failed", nil, nil)
-	require.Equal(t, 1, len(res))
+		parser.Stop("failed", process.Usage{})
 
-	res = parser.SearchReportHistory("", &times[0], nil)
-	require.Equal(t, 3, len(res))
+		res := parser.SearchReportHistory("", nil, nil)
+		require.Equal(t, 3, len(res))
 
-	res = parser.SearchReportHistory("", &times[1], nil)
-	require.Equal(t, 2, len(res))
+		times := []time.Time{
+			time.Unix(res[0].CreatedAt.Unix(), 0),
+			time.Unix(res[1].CreatedAt.Unix(), 0),
+			time.Unix(res[2].CreatedAt.Unix(), 0),
+		}
 
-	res = parser.SearchReportHistory("", &times[2], nil)
-	require.Equal(t, 1, len(res))
+		res = parser.SearchReportHistory("finished", nil, nil)
+		require.Equal(t, 2, len(res))
 
-	to := times[2].Add(1 * time.Second)
+		res = parser.SearchReportHistory("failed", nil, nil)
+		require.Equal(t, 1, len(res))
 
-	res = parser.SearchReportHistory("", nil, &to)
-	require.Equal(t, 3, len(res))
+		res = parser.SearchReportHistory("", &times[0], nil)
+		require.Equal(t, 3, len(res))
 
-	res = parser.SearchReportHistory("", nil, &times[2])
-	require.Equal(t, 2, len(res))
+		res = parser.SearchReportHistory("", &times[1], nil)
+		require.Equal(t, 2, len(res))
 
-	res = parser.SearchReportHistory("", nil, &times[1])
-	require.Equal(t, 1, len(res))
+		res = parser.SearchReportHistory("", &times[2], nil)
+		require.Equal(t, 1, len(res))
 
-	res = parser.SearchReportHistory("", nil, &times[0])
-	require.Equal(t, 0, len(res))
+		to := times[2].Add(1 * time.Second)
 
-	res = parser.SearchReportHistory("", &times[1], &times[2])
-	require.Equal(t, 1, len(res))
+		res = parser.SearchReportHistory("", nil, &to)
+		require.Equal(t, 3, len(res))
 
-	res = parser.SearchReportHistory("finished", &times[2], &to)
-	require.Equal(t, 0, len(res))
+		res = parser.SearchReportHistory("", nil, &times[2])
+		require.Equal(t, 2, len(res))
+
+		res = parser.SearchReportHistory("", nil, &times[1])
+		require.Equal(t, 1, len(res))
+
+		res = parser.SearchReportHistory("", nil, &times[0])
+		require.Equal(t, 0, len(res))
+
+		res = parser.SearchReportHistory("", &times[1], &times[2])
+		require.Equal(t, 1, len(res))
+
+		res = parser.SearchReportHistory("finished", &times[2], &to)
+		require.Equal(t, 0, len(res))
+	})
 }
 
 func TestParserReset(t *testing.T) {
