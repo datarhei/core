@@ -8,6 +8,8 @@ import (
 )
 
 func TestAssignConfigID(t *testing.T) {
+	t.Parallel()
+
 	config := app.Config{
 		Input: []app.ConfigIO{
 			{

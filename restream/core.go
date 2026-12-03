@@ -81,6 +81,10 @@ type Config struct {
 	Resources    resources.Resources
 	Zones        zone.Manager // Optional, checks the zone limits of the processes
 	Logger       log.Logger
+
+	// CleanupInterval is the interval for applying the cleanup rules of the process
+	// outputs to the filesystems. Defaults to 5 seconds.
+	CleanupInterval time.Duration
 }
 
 type restream struct {
@@ -139,10 +143,15 @@ func New(config Config) (Restreamer, error) {
 		return nil, fmt.Errorf("at least one filesystem must be provided")
 	}
 
+	cleanupInterval := config.CleanupInterval
+	if cleanupInterval <= 0 {
+		cleanupInterval = 5 * time.Second
+	}
+
 	for _, fs := range config.Filesystems {
 		newfs, err := rfs.New(rfs.Config{
 			FS:       fs,
-			Interval: 5 * time.Second,
+			Interval: cleanupInterval,
 			Logger:   r.logger.WithComponent("Cleanup"),
 		})
 		if err != nil {

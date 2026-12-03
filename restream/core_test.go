@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,15 +27,22 @@ import (
 	"github.com/datarhei/core/v16/zone"
 	"github.com/lestrrat-go/strftime"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// buildFFmpeg builds the fake ffmpeg only once, such that tests that run in parallel don't build
+// it at the same time.
+var buildFFmpeg = sync.OnceValues(func() (string, error) {
+	return testhelper.BuildBinary("ffmpeg")
+})
 
 func getDummyRestreamer(portrange net.Portranger, validatorIn, validatorOut ffmpeg.Validator, replacer replace.Replacer, limits bool) (Restreamer, error) {
 	return getDummyRestreamerWithZones(portrange, validatorIn, validatorOut, replacer, limits, nil, nil)
 }
 
 func getDummyRestreamerWithZones(portrange net.Portranger, validatorIn, validatorOut ffmpeg.Validator, replacer replace.Replacer, limits bool, store store.Store, zones zone.Manager) (Restreamer, error) {
-	binary, err := testhelper.BuildBinary("ffmpeg")
+	binary, err := buildFFmpeg()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build helper program: %w", err)
 	}
@@ -104,6 +112,8 @@ func getDummyRestreamerWithZones(portrange net.Portranger, validatorIn, validato
 		Resources:   res,
 		Store:       store,
 		Zones:       zones,
+
+		CleanupInterval: 100 * time.Millisecond,
 	})
 	if err != nil {
 		return nil, err
@@ -150,6 +160,8 @@ func getDummyProcess() *app.Config {
 }
 
 func TestAddProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -172,6 +184,8 @@ func TestAddProcess(t *testing.T) {
 }
 
 func TestAutostartProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -189,6 +203,8 @@ func TestAutostartProcess(t *testing.T) {
 }
 
 func TestAutostartProcessSchedulePast(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -211,6 +227,8 @@ func TestAutostartProcessSchedulePast(t *testing.T) {
 }
 
 func TestAddInvalidProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -279,6 +297,8 @@ func TestAddInvalidProcess(t *testing.T) {
 }
 
 func TestRemoveProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -296,6 +316,8 @@ func TestRemoveProcess(t *testing.T) {
 }
 
 func TestUpdateProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -321,7 +343,10 @@ func TestUpdateProcess(t *testing.T) {
 	createdAt := process.CreatedAt
 	updatedAt := process.UpdatedAt
 
-	time.Sleep(2 * time.Second)
+	// The timestamps have a resolution of seconds
+	require.Eventually(t, func() bool {
+		return time.Now().Unix() > updatedAt
+	}, 2*time.Second, 10*time.Millisecond)
 
 	process3 := getDummyProcess()
 	require.NotNil(t, process3)
@@ -347,6 +372,8 @@ func TestUpdateProcess(t *testing.T) {
 }
 
 func TestUpdateSameHashProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -363,7 +390,10 @@ func TestUpdateSameHashProcess(t *testing.T) {
 	createdAt := process.CreatedAt
 	updatedAt := process.UpdatedAt
 
-	time.Sleep(2 * time.Second)
+	// The timestamps have a resolution of seconds
+	require.Eventually(t, func() bool {
+		return time.Now().Unix() > updatedAt
+	}, 2*time.Second, 10*time.Millisecond)
 
 	err = rs.UpdateProcess(tid, config, false)
 	require.NoError(t, err)
@@ -376,6 +406,8 @@ func TestUpdateSameHashProcess(t *testing.T) {
 }
 
 func TestUpdateProcessLogHistoryTransfer(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -393,7 +425,7 @@ func TestUpdateProcessLogHistoryTransfer(t *testing.T) {
 	require.Eventually(t, func() bool {
 		state, _ := rs.GetProcessState(tid1)
 		return state.State == "running"
-	}, 10*time.Second, time.Second)
+	}, 10*time.Second, 50*time.Millisecond)
 
 	log, err := rs.GetProcessReport(tid1)
 	require.NoError(t, err)
@@ -418,7 +450,7 @@ func TestUpdateProcessLogHistoryTransfer(t *testing.T) {
 	require.Eventually(t, func() bool {
 		state, _ := rs.GetProcessState(tid2)
 		return state.State == "running"
-	}, 10*time.Second, time.Second)
+	}, 10*time.Second, 50*time.Millisecond)
 
 	log, err = rs.GetProcessReport(tid2)
 	require.NoError(t, err)
@@ -430,6 +462,8 @@ func TestUpdateProcessLogHistoryTransfer(t *testing.T) {
 }
 
 func TestUpdateProcessMetadataTransfer(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -465,6 +499,8 @@ func TestUpdateProcessMetadataTransfer(t *testing.T) {
 }
 
 func TestGetProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -532,6 +568,8 @@ func TestGetProcess(t *testing.T) {
 }
 
 func TestStartProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -559,6 +597,8 @@ func TestStartProcess(t *testing.T) {
 }
 
 func TestStartProcessWithLimits(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, true)
 	require.NoError(t, err)
 
@@ -590,6 +630,8 @@ func TestStartProcessWithLimits(t *testing.T) {
 }
 
 func TestProcessResources(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -601,12 +643,10 @@ func TestProcessResources(t *testing.T) {
 	err = rs.StartProcess(tid)
 	require.Equal(t, nil, err, "should be able to start existing process")
 
-	time.Sleep(2 * time.Second)
-
 	state, _ := rs.GetProcessState(tid)
 	require.Equal(t, "start", state.Order, "Process should be started")
 
-	require.Equal(t, app.ProcessUsage{
+	expected := app.ProcessUsage{
 		CPU: app.ProcessUsageCPU{
 			NCPU:         2,
 			Current:      12,
@@ -648,10 +688,18 @@ func TestProcessResources(t *testing.T) {
 				Limit:   0,
 			},
 		},
-	}, state.Resources)
+	}
+
+	// The usage is reported after the first measurement
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		state, _ := rs.GetProcessState(tid)
+		assert.Equal(c, expected, state.Resources)
+	}, 10*time.Second, 50*time.Millisecond)
 }
 
 func TestStopProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -678,6 +726,8 @@ func TestStopProcess(t *testing.T) {
 }
 
 func TestRestartProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -704,6 +754,8 @@ func TestRestartProcess(t *testing.T) {
 }
 
 func TestReloadProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -736,6 +788,8 @@ func TestReloadProcess(t *testing.T) {
 }
 
 func TestParseProcessPattern(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -747,7 +801,11 @@ func TestParseProcessPattern(t *testing.T) {
 	rs.AddProcess(process)
 	rs.StartProcess(tid)
 
-	time.Sleep(3 * time.Second)
+	// The process has to run until all the lines that match have been logged
+	require.Eventually(t, func() bool {
+		log, err := rs.GetProcessReport(tid)
+		return err == nil && len(log.Matches) >= 8
+	}, 10*time.Second, 50*time.Millisecond)
 
 	rs.StopProcess(tid)
 
@@ -759,6 +817,8 @@ func TestParseProcessPattern(t *testing.T) {
 }
 
 func TestProbeProcess(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -769,6 +829,8 @@ func TestProbeProcess(t *testing.T) {
 }
 
 func TestProbeProcessWithReference(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -785,6 +847,8 @@ func TestProbeProcessWithReference(t *testing.T) {
 }
 
 func TestProcessMetadata(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -810,6 +874,8 @@ func TestProcessMetadata(t *testing.T) {
 }
 
 func TestLog(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -830,7 +896,10 @@ func TestLog(t *testing.T) {
 
 	rs.StartProcess(tid)
 
-	time.Sleep(3 * time.Second)
+	require.Eventually(t, func() bool {
+		log, _ := rs.GetProcessReport(tid)
+		return len(log.Prelude) != 0 && len(log.Log) != 0
+	}, 10*time.Second, 50*time.Millisecond)
 
 	log, _ = rs.GetProcessReport(tid)
 
@@ -849,6 +918,8 @@ func TestLog(t *testing.T) {
 }
 
 func TestLogTransfer(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -859,7 +930,12 @@ func TestLogTransfer(t *testing.T) {
 	require.NoError(t, err)
 
 	rs.StartProcess(tid)
-	time.Sleep(3 * time.Second)
+
+	require.Eventually(t, func() bool {
+		state, _ := rs.GetProcessState(tid)
+		return state.State == "running"
+	}, 10*time.Second, 50*time.Millisecond)
+
 	rs.StopProcess(tid)
 
 	log, _ := rs.GetProcessReport(tid)
@@ -875,6 +951,8 @@ func TestLogTransfer(t *testing.T) {
 }
 
 func TestPlayoutNoRange(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -896,6 +974,8 @@ func TestPlayoutNoRange(t *testing.T) {
 }
 
 func TestPlayoutRange(t *testing.T) {
+	t.Parallel()
+
 	portrange, err := net.NewPortrange(3000, 3001)
 	require.NoError(t, err)
 
@@ -922,6 +1002,8 @@ func TestPlayoutRange(t *testing.T) {
 }
 
 func TestParseAddressReference(t *testing.T) {
+	t.Parallel()
+
 	matches, err := parseAddressReference("foobar")
 	require.NoError(t, err)
 	require.Equal(t, "foobar", matches["address"])
@@ -955,6 +1037,8 @@ func TestParseAddressReference(t *testing.T) {
 }
 
 func TestAddressReference(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -999,6 +1083,8 @@ func getStartConfig(t *testing.T, r *restream, id string) *app.Config {
 }
 
 func TestTeeAddressReference(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1042,6 +1128,8 @@ func TestTeeAddressReference(t *testing.T) {
 }
 
 func TestConfigValidation(t *testing.T) {
+	t.Parallel()
+
 	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1090,6 +1178,8 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestConfigValidationWithMkdir(t *testing.T) {
+	t.Parallel()
+
 	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1128,6 +1218,8 @@ func TestConfigValidationWithMkdir(t *testing.T) {
 }
 
 func TestConfigValidationFFmpeg(t *testing.T) {
+	t.Parallel()
+
 	valIn, err := ffmpeg.NewValidator([]string{"^https?://"}, nil)
 	require.NoError(t, err)
 
@@ -1160,6 +1252,8 @@ func TestConfigValidationFFmpeg(t *testing.T) {
 }
 
 func TestOutputAddressValidation(t *testing.T) {
+	t.Parallel()
+
 	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1201,6 +1295,8 @@ func TestOutputAddressValidation(t *testing.T) {
 }
 
 func TestMetadata(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1220,6 +1316,8 @@ func TestMetadata(t *testing.T) {
 }
 
 func TestReplacer(t *testing.T) {
+	t.Parallel()
+
 	replacer := replace.New()
 
 	replacer.RegisterReplaceFunc("date", func(params map[string]string, config *app.Config, section string) string {
@@ -1452,6 +1550,8 @@ func TestReplacer(t *testing.T) {
 }
 
 func TestProcessReplacer(t *testing.T) {
+	t.Parallel()
+
 	replacer := replace.New()
 
 	replacer.RegisterReplaceFunc("date", func(params map[string]string, config *app.Config, section string) string {
@@ -1701,6 +1801,8 @@ func TestProcessReplacer(t *testing.T) {
 }
 
 func TestProcessLogPattern(t *testing.T) {
+	t.Parallel()
+
 	rs, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1719,7 +1821,10 @@ func TestProcessLogPattern(t *testing.T) {
 	err = rs.StartProcess(tid)
 	require.NoError(t, err)
 
-	time.Sleep(5 * time.Second)
+	require.Eventually(t, func() bool {
+		log, err := rs.GetProcessReport(tid)
+		return err == nil && len(log.Matches) != 0
+	}, 10*time.Second, 50*time.Millisecond)
 
 	log, err := rs.GetProcessReport(tid)
 	require.NoError(t, err)
@@ -1732,6 +1837,8 @@ func TestProcessLogPattern(t *testing.T) {
 }
 
 func TestProcessLimit(t *testing.T) {
+	t.Parallel()
+
 	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1829,6 +1936,8 @@ func BenchmarkGetProcessState(b *testing.B) {
 }
 
 func TestProcessCleanup(t *testing.T) {
+	t.Parallel()
+
 	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
 	require.NoError(t, err)
 
@@ -1868,7 +1977,7 @@ func TestProcessCleanup(t *testing.T) {
 		})
 
 		return len(files) == 5
-	}, 15*time.Second, time.Second)
+	}, 15*time.Second, 100*time.Millisecond)
 
 	rsi.Stop()
 
@@ -1891,7 +2000,7 @@ func TestProcessCleanup(t *testing.T) {
 		})
 
 		return len(files) == 5
-	}, 15*time.Second, time.Second)
+	}, 15*time.Second, 100*time.Millisecond)
 
 	rsi.Stop()
 
@@ -1915,7 +2024,7 @@ func TestProcessCleanup(t *testing.T) {
 		})
 
 		return len(files) == 5
-	}, 15*time.Second, time.Second)
+	}, 15*time.Second, 100*time.Millisecond)
 
 	rsi.Stop()
 

@@ -48,6 +48,8 @@ func requireZoneUsage(t *testing.T, zones zone.Manager, id string, cpu float64, 
 }
 
 func TestZoneAddProcess(t *testing.T) {
+	t.Parallel()
+
 	zones := newZoneManager(t, zone.Zone{ID: "a", Limits: zone.Resources{CPU: 100}})
 
 	rs, err := getDummyRestreamerWithZones(nil, nil, nil, nil, false, nil, zones)
@@ -76,6 +78,8 @@ func TestZoneAddProcess(t *testing.T) {
 }
 
 func TestZoneAddProcessFailed(t *testing.T) {
+	t.Parallel()
+
 	zones := newZoneManager(t, zone.Zone{ID: "a", Limits: zone.Resources{CPU: 100}})
 
 	rs, err := getDummyRestreamerWithZones(nil, nil, nil, nil, false, nil, zones)
@@ -95,6 +99,8 @@ func TestZoneAddProcessFailed(t *testing.T) {
 }
 
 func TestZoneUpdateProcess(t *testing.T) {
+	t.Parallel()
+
 	zones := newZoneManager(t,
 		zone.Zone{ID: "a", Limits: zone.Resources{CPU: 100}},
 		zone.Zone{ID: "b"},
@@ -144,6 +150,8 @@ func TestZoneUpdateProcess(t *testing.T) {
 }
 
 func TestZoneDeleteProcess(t *testing.T) {
+	t.Parallel()
+
 	zones := newZoneManager(t, zone.Zone{ID: "a", Limits: zone.Resources{CPU: 100}})
 
 	rs, err := getDummyRestreamerWithZones(nil, nil, nil, nil, false, nil, zones)
@@ -159,6 +167,8 @@ func TestZoneDeleteProcess(t *testing.T) {
 }
 
 func TestZoneLoadProcesses(t *testing.T) {
+	t.Parallel()
+
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
@@ -210,6 +220,8 @@ func zoneLogs(events []*log.Event, id, message string) []any {
 }
 
 func TestZoneLog(t *testing.T) {
+	t.Parallel()
+
 	zones := newZoneManager(t, zone.Zone{ID: "a"}, zone.Zone{ID: "b"})
 
 	rs, err := getDummyRestreamerWithZones(nil, nil, nil, nil, false, nil, zones)
@@ -230,6 +242,8 @@ func TestZoneLog(t *testing.T) {
 }
 
 func TestZoneGetProcessIDs(t *testing.T) {
+	t.Parallel()
+
 	zones := newZoneManager(t, zone.Zone{ID: "a"}, zone.Zone{ID: "ab"}, zone.Zone{ID: "b"})
 
 	rs, err := getDummyRestreamerWithZones(nil, nil, nil, nil, false, nil, zones)

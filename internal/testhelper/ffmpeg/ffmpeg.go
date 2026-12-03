@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -179,6 +180,16 @@ Output #0, hls, to './data/testsrc.m3u8':
 
 	if len(lastArg) > 1 && lastArg[0] == '-' {
 		os.Exit(2)
+	}
+
+	// Without any output, ffmpeg prints the information about the inputs and exits, e.g. for
+	// probing the inputs.
+	if len(os.Args) >= 3 && os.Args[len(os.Args)-2] == "-i" {
+		inputs, _, _ := strings.Cut(prelude, "Stream mapping:")
+
+		fmt.Fprintf(os.Stderr, "%s", inputs)
+		fmt.Fprintf(os.Stderr, "At least one output file must be specified\n")
+		os.Exit(1)
 	}
 
 	quit := make(chan os.Signal, 1)

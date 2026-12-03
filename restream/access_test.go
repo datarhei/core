@@ -42,6 +42,8 @@ func requireCommandContains(t *testing.T, rs *restream, id string, s string) {
 }
 
 func TestRestartResolvesAccessPlaceholders(t *testing.T) {
+	t.Parallel()
+
 	password := &atomic.Value{}
 	password.Store("pw1")
 
@@ -70,6 +72,8 @@ func TestRestartResolvesAccessPlaceholders(t *testing.T) {
 }
 
 func TestRestartResolvesReferences(t *testing.T) {
+	t.Parallel()
+
 	password := &atomic.Value{}
 	password.Store("pw1")
 
@@ -126,6 +130,8 @@ func progressEventIDs(task *task, input, output string) (string, string) {
 }
 
 func TestStartConfigMapsIDs(t *testing.T) {
+	t.Parallel()
+
 	password := &atomic.Value{}
 	password.Store("pw1")
 
