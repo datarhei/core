@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/internal/mock/psutil"
@@ -46,589 +47,634 @@ func TestConfigWrongLimits(t *testing.T) {
 }
 
 func TestMemoryLimit(t *testing.T) {
-	r, err := New(Config{
-		MaxCPU:    100,
-		MaxMemory: 150. / 200. * 100,
-		PSUtil:    psutil.New(0),
-		Logger:    nil,
-	})
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			MaxCPU:    100,
+			MaxMemory: 150. / 200. * 100,
+			PSUtil:    psutil.New(0),
+			Logger:    nil,
+		})
+		require.NoError(t, err)
 
-	wg := sync.WaitGroup{}
-	wg.Add(1)
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
 
-	limit := false
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
+		limit := false
 
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
 
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
 
-		for {
-			select {
-			case <-ticker.C:
-				_, limit, _ = r.ShouldLimit()
-				if limit {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, limit, _ = r.ShouldLimit()
+					if limit {
+						return
+					}
+				case <-timer.C:
 					return
 				}
-			case <-timer.C:
-				return
 			}
-		}
-	}()
+		}()
 
-	wg.Wait()
+		wg.Wait()
 
-	require.True(t, limit)
+		require.True(t, limit)
 
-	_, err = r.Request(Request{CPU: 5, Memory: 10})
-	require.Error(t, err)
+		_, err = r.Request(Request{CPU: 5, Memory: 10})
+		require.Error(t, err)
 
-	r.Cancel()
+		r.Cancel()
+	})
 }
 
 func TestMemoryUnlimit(t *testing.T) {
-	util := psutil.New(0)
+	synctest.Test(t, func(t *testing.T) {
+		util := psutil.New(0)
 
-	r, err := New(Config{
-		MaxCPU:    100,
-		MaxMemory: 150. / 200. * 100,
-		PSUtil:    util,
-		Logger:    nil,
+		r, err := New(Config{
+			MaxCPU:    100,
+			MaxMemory: 150. / 200. * 100,
+			PSUtil:    util,
+			Logger:    nil,
+		})
+		require.NoError(t, err)
+
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
+
+		wg := sync.WaitGroup{}
+		wg.Add(1)
+
+		limit := false
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, limit, _ = r.ShouldLimit()
+					if limit {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.True(t, limit)
+
+		_, limit, _ = r.ShouldLimit()
+		require.True(t, limit)
+
+		util.Lock.Lock()
+		util.MemInfo.Used = 140
+		util.Lock.Unlock()
+
+		wg.Add(1)
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, limit, _ = r.ShouldLimit()
+					if !limit {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.False(t, limit)
+
+		r.Cancel()
 	})
-	require.NoError(t, err)
-
-	wg := sync.WaitGroup{}
-	wg.Add(1)
-
-	limit := false
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				_, limit, _ = r.ShouldLimit()
-				if limit {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.True(t, limit)
-
-	_, limit, _ = r.ShouldLimit()
-	require.True(t, limit)
-
-	util.Lock.Lock()
-	util.MemInfo.Used = 140
-	util.Lock.Unlock()
-
-	wg.Add(1)
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				_, limit, _ = r.ShouldLimit()
-				if !limit {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.False(t, limit)
-
-	r.Cancel()
 }
 
 func TestCPULimit(t *testing.T) {
-	r, err := New(Config{
-		MaxCPU:    50.,
-		MaxMemory: 100,
-		PSUtil:    psutil.New(0),
-		Logger:    nil,
-	})
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			MaxCPU:    50.,
+			MaxMemory: 100,
+			PSUtil:    psutil.New(0),
+			Logger:    nil,
+		})
+		require.NoError(t, err)
 
-	wg := sync.WaitGroup{}
-	wg.Add(1)
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
 
-	limit := false
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
+		limit := false
 
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
 
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
 
-		for {
-			select {
-			case <-ticker.C:
-				limit, _, _ = r.ShouldLimit()
-				if limit {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					limit, _, _ = r.ShouldLimit()
+					if limit {
+						return
+					}
+				case <-timer.C:
 					return
 				}
-			case <-timer.C:
-				return
 			}
-		}
-	}()
+		}()
 
-	wg.Wait()
+		wg.Wait()
 
-	require.True(t, limit)
+		require.True(t, limit)
 
-	_, err = r.Request(Request{CPU: 5, Memory: 10})
-	require.Error(t, err)
+		_, err = r.Request(Request{CPU: 5, Memory: 10})
+		require.Error(t, err)
 
-	r.Cancel()
+		r.Cancel()
+	})
 }
 
 func TestCPUUnlimit(t *testing.T) {
-	util := psutil.New(0)
+	synctest.Test(t, func(t *testing.T) {
+		util := psutil.New(0)
 
-	r, err := New(Config{
-		MaxCPU:    50.,
-		MaxMemory: 100,
-		PSUtil:    util,
-		Logger:    nil,
+		r, err := New(Config{
+			MaxCPU:    50.,
+			MaxMemory: 100,
+			PSUtil:    util,
+			Logger:    nil,
+		})
+		require.NoError(t, err)
+
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
+
+		wg := sync.WaitGroup{}
+		wg.Add(1)
+
+		limit := false
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					limit, _, _ = r.ShouldLimit()
+					if limit {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.True(t, limit)
+
+		limit, _, _ = r.ShouldLimit()
+		require.True(t, limit)
+
+		util.Lock.Lock()
+		util.CPUInfo.User = 20
+		util.Lock.Unlock()
+
+		wg.Add(1)
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					limit, _, _ = r.ShouldLimit()
+					if !limit {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.False(t, limit)
+
+		r.Cancel()
 	})
-	require.NoError(t, err)
-
-	wg := sync.WaitGroup{}
-	wg.Add(1)
-
-	limit := false
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				limit, _, _ = r.ShouldLimit()
-				if limit {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.True(t, limit)
-
-	limit, _, _ = r.ShouldLimit()
-	require.True(t, limit)
-
-	util.Lock.Lock()
-	util.CPUInfo.User = 20
-	util.Lock.Unlock()
-
-	wg.Add(1)
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				limit, _, _ = r.ShouldLimit()
-				if !limit {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.False(t, limit)
-
-	r.Cancel()
 }
 
 func TestGPULimitMemory(t *testing.T) {
-	r, err := New(Config{
-		MaxCPU:       100,
-		MaxMemory:    100,
-		MaxGPU:       100,
-		MaxGPUMemory: 20,
-		PSUtil:       psutil.New(2),
-		Logger:       nil,
-	})
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			MaxCPU:       100,
+			MaxMemory:    100,
+			MaxGPU:       100,
+			MaxGPUMemory: 20,
+			PSUtil:       psutil.New(2),
+			Logger:       nil,
+		})
+		require.NoError(t, err)
 
-	wg := sync.WaitGroup{}
-	wg.Add(1)
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
 
-	limit := []bool{}
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
+		limit := []bool{}
 
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
 
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
 
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if slices.Contains(limit, true) {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
 					return
 				}
-			case <-timer.C:
-				return
 			}
-		}
-	}()
+		}()
 
-	wg.Wait()
+		wg.Wait()
 
-	require.Contains(t, limit, true)
+		require.Contains(t, limit, true)
 
-	_, err = r.Request(Request{CPU: 5, Memory: 10, GPUUsage: 10, GPUMemory: 10})
-	require.Error(t, err)
+		_, err = r.Request(Request{CPU: 5, Memory: 10, GPUUsage: 10, GPUMemory: 10})
+		require.Error(t, err)
 
-	r.Cancel()
+		r.Cancel()
+	})
 }
 
 func TestGPUUnlimitMemory(t *testing.T) {
-	util := psutil.New(2)
+	synctest.Test(t, func(t *testing.T) {
+		util := psutil.New(2)
 
-	r, err := New(Config{
-		MaxCPU:       100,
-		MaxMemory:    100,
-		MaxGPU:       100,
-		MaxGPUMemory: 20,
-		PSUtil:       util,
-		Logger:       nil,
+		r, err := New(Config{
+			MaxCPU:       100,
+			MaxMemory:    100,
+			MaxGPU:       100,
+			MaxGPUMemory: 20,
+			PSUtil:       util,
+			Logger:       nil,
+		})
+		require.NoError(t, err)
+
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
+
+		wg := sync.WaitGroup{}
+		wg.Add(1)
+
+		limit := []bool{}
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.Contains(t, limit, true)
+
+		util.Lock.Lock()
+		util.GPUInfo[0].MemoryUsed = 10
+		util.GPUInfo[1].MemoryUsed = 10
+		util.Lock.Unlock()
+
+		wg.Add(1)
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if !slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.NotContains(t, limit, true)
+
+		r.Cancel()
 	})
-	require.NoError(t, err)
-
-	wg := sync.WaitGroup{}
-	wg.Add(1)
-
-	limit := []bool{}
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if slices.Contains(limit, true) {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.Contains(t, limit, true)
-
-	util.Lock.Lock()
-	util.GPUInfo[0].MemoryUsed = 10
-	util.GPUInfo[1].MemoryUsed = 10
-	util.Lock.Unlock()
-
-	wg.Add(1)
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if !slices.Contains(limit, true) {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.NotContains(t, limit, true)
-
-	r.Cancel()
 }
 
 func TestGPULimitMemorySome(t *testing.T) {
-	r, err := New(Config{
-		MaxCPU:       100,
-		MaxMemory:    100,
-		MaxGPU:       100,
-		MaxGPUMemory: 14. / 24. * 100.,
-		PSUtil:       psutil.New(4),
-		Logger:       nil,
-	})
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			MaxCPU:       100,
+			MaxMemory:    100,
+			MaxGPU:       100,
+			MaxGPUMemory: 14. / 24. * 100.,
+			PSUtil:       psutil.New(4),
+			Logger:       nil,
+		})
+		require.NoError(t, err)
 
-	wg := sync.WaitGroup{}
-	wg.Add(1)
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
 
-	limit := []bool{}
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
+		limit := []bool{}
 
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
 
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
 
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if slices.Contains(limit, true) {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
 					return
 				}
-			case <-timer.C:
-				return
 			}
-		}
-	}()
+		}()
 
-	wg.Wait()
+		wg.Wait()
 
-	require.Equal(t, []bool{false, false, true, true}, limit)
+		require.Equal(t, []bool{false, false, true, true}, limit)
 
-	_, err = r.Request(Request{CPU: 5, Memory: 10, GPUUsage: 10, GPUMemory: 10})
-	require.NoError(t, err)
+		_, err = r.Request(Request{CPU: 5, Memory: 10, GPUUsage: 10, GPUMemory: 10})
+		require.NoError(t, err)
 
-	r.Cancel()
+		r.Cancel()
+	})
 }
 
 func TestGPULimitUsage(t *testing.T) {
-	r, err := New(Config{
-		MaxCPU:       100,
-		MaxMemory:    100,
-		MaxGPU:       40,
-		MaxGPUMemory: 100,
-		PSUtil:       psutil.New(3),
-		Logger:       nil,
-	})
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			MaxCPU:       100,
+			MaxMemory:    100,
+			MaxGPU:       40,
+			MaxGPUMemory: 100,
+			PSUtil:       psutil.New(3),
+			Logger:       nil,
+		})
+		require.NoError(t, err)
 
-	wg := sync.WaitGroup{}
-	wg.Add(1)
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
 
-	limit := []bool{}
+		wg := sync.WaitGroup{}
+		wg.Add(1)
 
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
+		limit := []bool{}
 
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
 
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
 
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if slices.Contains(limit, true) {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
 					return
 				}
-			case <-timer.C:
-				return
 			}
-		}
-	}()
+		}()
 
-	wg.Wait()
+		wg.Wait()
 
-	require.Equal(t, []bool{true, false, false}, limit)
+		require.Equal(t, []bool{true, false, false}, limit)
 
-	_, err = r.Request(Request{CPU: 5, Memory: 10, GPUUsage: 10, GPUMemory: 10})
-	require.Error(t, err)
+		_, err = r.Request(Request{CPU: 5, Memory: 10, GPUUsage: 10, GPUMemory: 10})
+		require.Error(t, err)
 
-	_, err = r.Request(Request{CPU: 5, Memory: 10, GPUEncoder: 10, GPUMemory: 10})
-	require.NoError(t, err)
+		_, err = r.Request(Request{CPU: 5, Memory: 10, GPUEncoder: 10, GPUMemory: 10})
+		require.NoError(t, err)
 
-	r.Cancel()
+		r.Cancel()
+	})
 }
 
 func TestGPUUnlimitUsage(t *testing.T) {
-	util := psutil.New(3)
+	synctest.Test(t, func(t *testing.T) {
+		util := psutil.New(3)
 
-	r, err := New(Config{
-		MaxCPU:       100,
-		MaxMemory:    100,
-		MaxGPU:       40,
-		MaxGPUMemory: 100,
-		PSUtil:       util,
-		Logger:       nil,
+		r, err := New(Config{
+			MaxCPU:       100,
+			MaxMemory:    100,
+			MaxGPU:       40,
+			MaxGPUMemory: 100,
+			PSUtil:       util,
+			Logger:       nil,
+		})
+		require.NoError(t, err)
+
+		// Stop the observer also if the test fails, otherwise the goroutine remains in the bubble
+		defer r.Cancel()
+
+		wg := sync.WaitGroup{}
+		wg.Add(1)
+
+		limit := []bool{}
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.Equal(t, []bool{true, false, false}, limit)
+
+		util.Lock.Lock()
+		util.GPUInfo[0].Usage = 30
+		util.GPUInfo[0].Encoder = 30
+		util.GPUInfo[0].Decoder = 30
+		util.Lock.Unlock()
+
+		wg.Add(1)
+
+		go func() {
+			defer func() {
+				wg.Done()
+			}()
+
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-ticker.C:
+					_, _, limit = r.ShouldLimit()
+					if !slices.Contains(limit, true) {
+						return
+					}
+				case <-timer.C:
+					return
+				}
+			}
+		}()
+
+		wg.Wait()
+
+		require.Equal(t, []bool{false, false, false}, limit)
+
+		r.Cancel()
 	})
-	require.NoError(t, err)
-
-	wg := sync.WaitGroup{}
-	wg.Add(1)
-
-	limit := []bool{}
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if slices.Contains(limit, true) {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.Equal(t, []bool{true, false, false}, limit)
-
-	util.Lock.Lock()
-	util.GPUInfo[0].Usage = 30
-	util.GPUInfo[0].Encoder = 30
-	util.GPUInfo[0].Decoder = 30
-	util.Lock.Unlock()
-
-	wg.Add(1)
-
-	go func() {
-		defer func() {
-			wg.Done()
-		}()
-
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				_, _, limit = r.ShouldLimit()
-				if !slices.Contains(limit, true) {
-					return
-				}
-			case <-timer.C:
-				return
-			}
-		}
-	}()
-
-	wg.Wait()
-
-	require.Equal(t, []bool{false, false, false}, limit)
-
-	r.Cancel()
 }
 
 func TestRequestCPU(t *testing.T) {
