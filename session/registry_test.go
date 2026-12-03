@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/io/fs"
@@ -234,62 +235,70 @@ func (c *slowMemFilesystem) WriteFileSafe(path string, data []byte) (int64, bool
 }
 
 func TestPersistHistorySlowSnapshot(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := newSlowMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	r, err := New(Config{
-		PersistFS: memfs,
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			PersistFS: memfs,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			r.Close()
+		})
+
+		c, err := r.Register("foobar", CollectorConfig{})
+		require.NoError(t, err)
+
+		c.RegisterAndActivate("foo", "ref", "location", "peer")
+		c.Egress("foo", 42)
+		c.Close("foo")
+
+		err = r.Unregister("foobar")
+		require.NoError(t, err)
+
+		_, err = memfs.Stat("/foobar.json")
+		require.NoError(t, err)
 	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		r.Close()
-	})
-
-	c, err := r.Register("foobar", CollectorConfig{})
-	require.NoError(t, err)
-
-	c.RegisterAndActivate("foo", "ref", "location", "peer")
-	c.Egress("foo", 42)
-	c.Close("foo")
-
-	err = r.Unregister("foobar")
-	require.NoError(t, err)
-
-	_, err = memfs.Stat("/foobar.json")
-	require.NoError(t, err)
 }
 
 func TestPeriodicPersistHistory(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	r, err := New(Config{
-		PersistFS:       memfs,
-		PersistInterval: 5 * time.Second,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		r.Close()
-	})
+	synctest.Test(t, func(t *testing.T) {
+		r, err := New(Config{
+			PersistFS:       memfs,
+			PersistInterval: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			r.Close()
+		})
 
-	c, err := r.Register("foobar", CollectorConfig{
-		SessionTimeout: time.Second,
-	})
-	require.NoError(t, err)
+		c, err := r.Register("foobar", CollectorConfig{
+			SessionTimeout: time.Second,
+		})
+		require.NoError(t, err)
 
-	c.RegisterAndActivate("foo", "ref", "location", "peer")
-	c.Egress("foo", 42)
+		c.RegisterAndActivate("foo", "ref", "location", "peer")
+		c.Egress("foo", 42)
 
-	require.Eventually(t, func() bool {
+		require.Eventually(t, func() bool {
+			_, err = memfs.Stat("/foobar.json")
+			return err == nil
+		}, 10*time.Second, time.Second)
+
+		err = r.Unregister("foobar")
+		require.NoError(t, err)
+
 		_, err = memfs.Stat("/foobar.json")
-		return err == nil
-	}, 10*time.Second, time.Second)
-
-	err = r.Unregister("foobar")
-	require.NoError(t, err)
-
-	_, err = memfs.Stat("/foobar.json")
-	require.NoError(t, err)
+		require.NoError(t, err)
+	})
 }
 
 func TestPersistSession(t *testing.T) {
@@ -329,233 +338,250 @@ func TestPersistSession(t *testing.T) {
 }
 
 func TestPersistSessionDelayed(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	pattern := "/log/%Y-%m-%d-%H.log"
+	synctest.Test(t, func(t *testing.T) {
+		pattern := "/log/%Y-%m-%d-%H.log"
 
-	r, err := New(Config{
-		PersistFS:         memfs,
-		LogPattern:        pattern,
-		LogBufferDuration: 5 * time.Second,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		r.Close()
-	})
+		r, err := New(Config{
+			PersistFS:         memfs,
+			LogPattern:        pattern,
+			LogBufferDuration: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			r.Close()
+		})
 
-	c, err := r.Register("foobar", CollectorConfig{
-		SessionTimeout: 3 * time.Second,
-	})
-	require.NoError(t, err)
+		c, err := r.Register("foobar", CollectorConfig{
+			SessionTimeout: 3 * time.Second,
+		})
+		require.NoError(t, err)
 
-	ce, ok := c.(*collector)
-	require.True(t, ok)
+		ce, ok := c.(*collector)
+		require.True(t, ok)
 
-	start, err := time.Parse(time.RFC3339, "2023-11-01T15:04:00Z")
-	require.NoError(t, err)
+		// The sessions are in the past, like in reality, such that the persister also switches
+		// to the file of the current time
+		start := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour).Add(4 * time.Minute)
 
-	ce.sessionsCh <- Session{
-		Collector: "foobar",
-		CreatedAt: start,
-		ClosedAt:  start.Add(5 * time.Minute),
-	}
+		ce.sessionsCh <- Session{
+			Collector: "foobar",
+			CreatedAt: start,
+			ClosedAt:  start.Add(5 * time.Minute),
+		}
 
-	ce.sessionsCh <- Session{
-		Collector: "foobar",
-		CreatedAt: start,
-		ClosedAt:  start.Add(6 * time.Minute),
-	}
+		ce.sessionsCh <- Session{
+			Collector: "foobar",
+			CreatedAt: start,
+			ClosedAt:  start.Add(6 * time.Minute),
+		}
 
-	ce.sessionsCh <- Session{
-		Collector: "foobar",
-		CreatedAt: start,
-		ClosedAt:  start.Add(7 * time.Minute),
-	}
+		ce.sessionsCh <- Session{
+			Collector: "foobar",
+			CreatedAt: start,
+			ClosedAt:  start.Add(7 * time.Minute),
+		}
 
-	ce.sessionsCh <- Session{
-		Collector: "foobar",
-		CreatedAt: start,
-		ClosedAt:  start.Add(1 * time.Hour),
-	}
+		ce.sessionsCh <- Session{
+			Collector: "foobar",
+			CreatedAt: start,
+			ClosedAt:  start.Add(1 * time.Hour),
+		}
 
-	// late entry
-	ce.sessionsCh <- Session{
-		Collector: "foobar",
-		CreatedAt: start,
-		ClosedAt:  start.Add(8 * time.Minute),
-	}
+		// late entry
+		ce.sessionsCh <- Session{
+			Collector: "foobar",
+			CreatedAt: start,
+			ClosedAt:  start.Add(8 * time.Minute),
+		}
 
-	ce.sessionsCh <- Session{
-		Collector: "foobar",
-		CreatedAt: start,
-		ClosedAt:  start.Add(61 * time.Minute),
-	}
+		ce.sessionsCh <- Session{
+			Collector: "foobar",
+			CreatedAt: start,
+			ClosedAt:  start.Add(61 * time.Minute),
+		}
 
-	require.Eventually(t, func() bool {
+		require.Eventually(t, func() bool {
+			path, err := strftime.Format(pattern, start)
+			if err != nil {
+				return false
+			}
+			_, err = memfs.Stat(path)
+			return err == nil
+		}, 10*time.Second, time.Second)
+
 		path, err := strftime.Format(pattern, start)
-		if err != nil {
-			return false
-		}
-		_, err = memfs.Stat(path)
-		return err == nil
-	}, 10*time.Second, time.Second)
+		require.NoError(t, err)
 
-	path, err := strftime.Format(pattern, start)
-	require.NoError(t, err)
+		file := memfs.Open(path)
+		require.NotNil(t, file)
 
-	file := memfs.Open(path)
-	require.NotNil(t, file)
+		data, err := io.ReadAll(file)
+		require.NoError(t, err)
 
-	data, err := io.ReadAll(file)
-	require.NoError(t, err)
+		file.Close()
 
-	file.Close()
+		lines := strings.Split(string(data), "\n")
+		require.Equal(t, 3, len(lines)-1)
 
-	lines := strings.Split(string(data), "\n")
-	require.Equal(t, 3, len(lines)-1)
+		require.Eventually(t, func() bool {
+			path, err := strftime.Format(pattern, start.Add(1*time.Hour))
+			if err != nil {
+				return false
+			}
+			_, err = memfs.Stat(path)
+			return err == nil
+		}, 10*time.Second, time.Second)
 
-	require.Eventually(t, func() bool {
-		path, err := strftime.Format(pattern, start.Add(1*time.Hour))
-		if err != nil {
-			return false
-		}
-		_, err = memfs.Stat(path)
-		return err == nil
-	}, 10*time.Second, time.Second)
+		path, err = strftime.Format(pattern, start.Add(1*time.Hour))
+		require.NoError(t, err)
 
-	path, err = strftime.Format(pattern, start.Add(1*time.Hour))
-	require.NoError(t, err)
+		file = memfs.Open(path)
+		require.NotNil(t, file)
 
-	file = memfs.Open(path)
-	require.NotNil(t, file)
+		data, err = io.ReadAll(file)
+		require.NoError(t, err)
 
-	data, err = io.ReadAll(file)
-	require.NoError(t, err)
+		file.Close()
 
-	file.Close()
+		lines = strings.Split(string(data), "\n")
+		require.Equal(t, 3, len(lines)-1)
 
-	lines = strings.Split(string(data), "\n")
-	require.Equal(t, 3, len(lines)-1)
-
-	err = r.Unregister("foobar")
-	require.NoError(t, err)
+		err = r.Unregister("foobar")
+		require.NoError(t, err)
+	})
 }
 
 func TestPersistSessionSlpit(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	pattern := "/log/%Y-%m-%d-%H:%M:%S.log"
+	synctest.Test(t, func(t *testing.T) {
+		pattern := "/log/%Y-%m-%d-%H:%M:%S.log"
 
-	r, err := New(Config{
-		PersistFS:  memfs,
-		LogPattern: pattern,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
+		r, err := New(Config{
+			PersistFS:  memfs,
+			LogPattern: pattern,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			r.Close()
+		})
+
+		c, err := r.Register("foobar", CollectorConfig{
+			SessionTimeout: 3 * time.Second,
+		})
+		require.NoError(t, err)
+
+		c.RegisterAndActivate("foo", "ref", "location", "peer")
+		c.Egress("foo", 42)
+
+		time.Sleep(3 * time.Second)
+
+		c.RegisterAndActivate("bar", "ref", "location", "peer")
+		c.Egress("bar", 24)
+
+		err = r.Unregister("foobar")
+		require.NoError(t, err)
+
 		r.Close()
+
+		require.Equal(t, int64(2), memfs.Files())
 	})
-
-	c, err := r.Register("foobar", CollectorConfig{
-		SessionTimeout: 3 * time.Second,
-	})
-	require.NoError(t, err)
-
-	c.RegisterAndActivate("foo", "ref", "location", "peer")
-	c.Egress("foo", 42)
-
-	time.Sleep(3 * time.Second)
-
-	c.RegisterAndActivate("bar", "ref", "location", "peer")
-	c.Egress("bar", 24)
-
-	err = r.Unregister("foobar")
-	require.NoError(t, err)
-
-	r.Close()
-
-	require.Equal(t, int64(2), memfs.Files())
 }
 
 func TestPersistSessionBuffer(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	pattern := "/log/%Y-%m-%d.log"
+	synctest.Test(t, func(t *testing.T) {
+		pattern := "/log/%Y-%m-%d.log"
 
-	r, err := New(Config{
-		PersistFS:         memfs,
-		LogPattern:        pattern,
-		LogBufferDuration: 5 * time.Second,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
+		r, err := New(Config{
+			PersistFS:         memfs,
+			LogPattern:        pattern,
+			LogBufferDuration: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			r.Close()
+		})
+
+		c, err := r.Register("foobar", CollectorConfig{
+			SessionTimeout: 3 * time.Second,
+		})
+		require.NoError(t, err)
+
+		c.RegisterAndActivate("foo", "ref", "location", "peer")
+		c.Egress("foo", 42)
+
+		require.Eventually(t, func() bool {
+			path, err := strftime.Format(pattern, time.Now())
+			if err != nil {
+				return false
+			}
+			_, err = memfs.Stat(path)
+			return err == nil
+		}, 10*time.Second, time.Second)
+
+		err = r.Unregister("foobar")
+		require.NoError(t, err)
+
 		r.Close()
-	})
 
-	c, err := r.Register("foobar", CollectorConfig{
-		SessionTimeout: 3 * time.Second,
-	})
-	require.NoError(t, err)
-
-	c.RegisterAndActivate("foo", "ref", "location", "peer")
-	c.Egress("foo", 42)
-
-	require.Eventually(t, func() bool {
 		path, err := strftime.Format(pattern, time.Now())
-		if err != nil {
-			return false
-		}
-		_, err = memfs.Stat(path)
-		return err == nil
-	}, 10*time.Second, time.Second)
+		require.NoError(t, err)
 
-	err = r.Unregister("foobar")
-	require.NoError(t, err)
-
-	r.Close()
-
-	path, err := strftime.Format(pattern, time.Now())
-	require.NoError(t, err)
-
-	info, err := memfs.Stat(path)
-	require.NoError(t, err)
-	require.Greater(t, info.Size(), int64(0))
+		info, err := memfs.Stat(path)
+		require.NoError(t, err)
+		require.Greater(t, info.Size(), int64(0))
+	})
 }
 
 func TestRegisterAfterCloseWithPersist(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	pattern := "/log/%Y-%m-%d.log"
+	synctest.Test(t, func(t *testing.T) {
+		pattern := "/log/%Y-%m-%d.log"
 
-	r, err := New(Config{
-		PersistFS:         memfs,
-		LogPattern:        pattern,
-		LogBufferDuration: 5 * time.Second,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
+		r, err := New(Config{
+			PersistFS:         memfs,
+			LogPattern:        pattern,
+			LogBufferDuration: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			r.Close()
+		})
+
+		c, err := r.Register("foobar", CollectorConfig{
+			SessionTimeout: 3 * time.Second,
+		})
+		require.NoError(t, err)
+
+		for i := 0; i < 1000; i++ {
+			c.RegisterAndActivate("foo_"+strconv.Itoa(i), "ref", "location", "peer")
+			c.Egress("foo", int64(i))
+		}
+
 		r.Close()
+
+		c.RegisterAndActivate("foo_XXX", "ref", "location", "peer")
+		c.Egress("foo", 42)
+
+		time.Sleep(5 * time.Second)
+
+		require.Equal(t, int64(2), memfs.Files())
 	})
-
-	c, err := r.Register("foobar", CollectorConfig{
-		SessionTimeout: 3 * time.Second,
-	})
-	require.NoError(t, err)
-
-	for i := 0; i < 1000; i++ {
-		c.RegisterAndActivate("foo_"+strconv.Itoa(i), "ref", "location", "peer")
-		c.Egress("foo", int64(i))
-	}
-
-	r.Close()
-
-	c.RegisterAndActivate("foo_XXX", "ref", "location", "peer")
-	c.Egress("foo", 42)
-
-	time.Sleep(5 * time.Second)
-
-	require.Equal(t, int64(2), memfs.Files())
 }

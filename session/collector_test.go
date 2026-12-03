@@ -2,6 +2,7 @@ package session
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/io/fs"
@@ -16,59 +17,65 @@ func createCollector(inactive, session time.Duration, sessionsCh chan<- Session)
 }
 
 func TestRegisterSession(t *testing.T) {
-	c, err := createCollector(time.Hour, time.Hour, nil)
-	require.Equal(t, nil, err)
+	synctest.Test(t, func(t *testing.T) {
+		c, err := createCollector(time.Hour, time.Hour, nil)
+		require.Equal(t, nil, err)
 
-	b := c.IsKnownSession("foobar")
-	require.Equal(t, false, b)
+		b := c.IsKnownSession("foobar")
+		require.Equal(t, false, b)
 
-	c.Register("foobar", "", "", "")
+		c.Register("foobar", "", "", "")
 
-	b = c.IsKnownSession("foobar")
-	require.Equal(t, true, b)
+		b = c.IsKnownSession("foobar")
+		require.Equal(t, true, b)
 
-	c.Unregister("foobar")
+		c.Unregister("foobar")
 
-	time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Second)
 
-	b = c.IsKnownSession("foobar")
-	require.Equal(t, false, b)
+		b = c.IsKnownSession("foobar")
+		require.Equal(t, false, b)
+	})
 }
 
 func TestInactiveSession(t *testing.T) {
-	c, err := createCollector(time.Second, time.Hour, nil)
-	require.Equal(t, nil, err)
+	synctest.Test(t, func(t *testing.T) {
+		c, err := createCollector(time.Second, time.Hour, nil)
+		require.Equal(t, nil, err)
 
-	b := c.IsKnownSession("foobar")
-	require.Equal(t, false, b)
+		b := c.IsKnownSession("foobar")
+		require.Equal(t, false, b)
 
-	c.Register("foobar", "", "", "")
+		c.Register("foobar", "", "", "")
 
-	b = c.IsKnownSession("foobar")
-	require.Equal(t, true, b)
+		b = c.IsKnownSession("foobar")
+		require.Equal(t, true, b)
 
-	time.Sleep(3 * time.Second)
+		time.Sleep(3 * time.Second)
 
-	b = c.IsKnownSession("foobar")
-	require.Equal(t, false, b)
+		b = c.IsKnownSession("foobar")
+		require.Equal(t, false, b)
+	})
 }
 
 func TestActivateSession(t *testing.T) {
-	c, err := createCollector(time.Second, time.Second, nil)
-	require.Equal(t, nil, err)
+	synctest.Test(t, func(t *testing.T) {
+		c, err := createCollector(time.Second, time.Second, nil)
+		require.Equal(t, nil, err)
 
-	b := c.IsKnownSession("foobar")
-	require.Equal(t, false, b)
+		b := c.IsKnownSession("foobar")
+		require.Equal(t, false, b)
 
-	c.RegisterAndActivate("foobar", "", "", "")
+		c.RegisterAndActivate("foobar", "", "", "")
 
-	b = c.IsKnownSession("foobar")
-	require.Equal(t, true, b)
+		b = c.IsKnownSession("foobar")
+		require.Equal(t, true, b)
 
-	time.Sleep(3 * time.Second)
+		time.Sleep(3 * time.Second)
 
-	b = c.IsKnownSession("foobar")
-	require.Equal(t, false, b)
+		b = c.IsKnownSession("foobar")
+		require.Equal(t, false, b)
+	})
 }
 
 func TestIngress(t *testing.T) {
@@ -104,33 +111,35 @@ func TestEgress(t *testing.T) {
 }
 
 func TestNbSessions(t *testing.T) {
-	c, err := createCollector(time.Hour, time.Hour, nil)
-	require.Equal(t, nil, err)
+	synctest.Test(t, func(t *testing.T) {
+		c, err := createCollector(time.Hour, time.Hour, nil)
+		require.Equal(t, nil, err)
 
-	nsessions := c.Sessions()
-	require.Equal(t, uint64(0), nsessions)
+		nsessions := c.Sessions()
+		require.Equal(t, uint64(0), nsessions)
 
-	c.Register("foo", "", "", "")
+		c.Register("foo", "", "", "")
 
-	nsessions = c.Sessions()
-	require.Equal(t, uint64(0), nsessions)
+		nsessions = c.Sessions()
+		require.Equal(t, uint64(0), nsessions)
 
-	c.Activate("foo")
+		c.Activate("foo")
 
-	nsessions = c.Sessions()
-	require.Equal(t, uint64(1), nsessions)
+		nsessions = c.Sessions()
+		require.Equal(t, uint64(1), nsessions)
 
-	c.RegisterAndActivate("bar", "", "", "")
+		c.RegisterAndActivate("bar", "", "", "")
 
-	nsessions = c.Sessions()
-	require.Equal(t, uint64(2), nsessions)
+		nsessions = c.Sessions()
+		require.Equal(t, uint64(2), nsessions)
 
-	c.stop()
+		c.stop()
 
-	time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Second)
 
-	nsessions = c.Sessions()
-	require.Equal(t, uint64(0), nsessions)
+		nsessions = c.Sessions()
+		require.Equal(t, uint64(0), nsessions)
+	})
 }
 
 func TestHistoryRestore(t *testing.T) {
