@@ -2,6 +2,7 @@ package restream
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/datarhei/core/v16/ffmpeg"
 	"github.com/datarhei/core/v16/iam"
@@ -18,13 +19,19 @@ import (
 	"github.com/datarhei/core/v16/zone"
 )
 
+// buildFFmpeg builds the fake ffmpeg only once, because building it takes a while and the
+// tests create many restreamers.
+var buildFFmpeg = sync.OnceValues(func() (string, error) {
+	return testhelper.BuildBinary("ffmpeg")
+})
+
 func New(portrange net.Portranger, validatorIn, validatorOut ffmpeg.Validator, replacer replace.Replacer) (restream.Restreamer, error) {
 	return NewWithZones(portrange, validatorIn, validatorOut, replacer, nil)
 }
 
 // NewWithZones returns a restreamer that checks the zone limits of the processes with the given zone manager.
 func NewWithZones(portrange net.Portranger, validatorIn, validatorOut ffmpeg.Validator, replacer replace.Replacer, zones zone.Manager) (restream.Restreamer, error) {
-	binary, err := testhelper.BuildBinary("ffmpeg")
+	binary, err := buildFFmpeg()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build helper program: %w", err)
 	}
