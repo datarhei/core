@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/encoding/json"
@@ -205,70 +206,80 @@ func TestFilesystemsListSize(t *testing.T) {
 }
 
 func TestFilesystemsListLastmod(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	memfs.WriteFileReader("/a", strings.NewReader("a"), -1)
-	time.Sleep(1 * time.Second)
-	memfs.WriteFileReader("/b", strings.NewReader("b"), -1)
-	time.Sleep(1 * time.Second)
-	memfs.WriteFileReader("/c", strings.NewReader("c"), -1)
-	time.Sleep(1 * time.Second)
-	memfs.WriteFileReader("/d", strings.NewReader("d"), -1)
+	synctest.Test(t, func(t *testing.T) {
+		// Writing a file takes a moment, like in reality, because the times for filtering
+		// the files have a resolution of seconds
+		memfs.WriteFileReader("/a", strings.NewReader("a"), -1)
+		time.Sleep(time.Millisecond)
+		time.Sleep(1 * time.Second)
+		memfs.WriteFileReader("/b", strings.NewReader("b"), -1)
+		time.Sleep(time.Millisecond)
+		time.Sleep(1 * time.Second)
+		memfs.WriteFileReader("/c", strings.NewReader("c"), -1)
+		time.Sleep(time.Millisecond)
+		time.Sleep(1 * time.Second)
+		memfs.WriteFileReader("/d", strings.NewReader("d"), -1)
+		time.Sleep(time.Millisecond)
 
-	var a, b, c, d time.Time
+		var a, b, c, d time.Time
 
-	for _, f := range memfs.List("/", fs.ListOptions{}) {
-		if f.Name() == "/a" {
-			a = f.ModTime()
-		} else if f.Name() == "/b" {
-			b = f.ModTime()
-		} else if f.Name() == "/c" {
-			c = f.ModTime()
-		} else if f.Name() == "/d" {
-			d = f.ModTime()
+		for _, f := range memfs.List("/", fs.ListOptions{}) {
+			if f.Name() == "/a" {
+				a = f.ModTime()
+			} else if f.Name() == "/b" {
+				b = f.ModTime()
+			} else if f.Name() == "/c" {
+				c = f.ModTime()
+			} else if f.Name() == "/d" {
+				d = f.ModTime()
+			}
 		}
-	}
 
-	filesystems := []httpfs.FS{
-		{
-			Name:       "foo",
-			Mountpoint: "/foo",
-			AllowWrite: true,
-			Filesystem: memfs,
-		},
-	}
+		filesystems := []httpfs.FS{
+			{
+				Name:       "foo",
+				Mountpoint: "/foo",
+				AllowWrite: true,
+				Filesystem: memfs,
+			},
+		}
 
-	router, err := getDummyFilesystemsRouter(filesystems)
-	require.NoError(t, err)
-
-	getNames := func(r *mock.Response) []string {
-		files := []api.FilesystemInfo{}
-		err := json.Unmarshal(r.Raw, &files)
+		router, err := getDummyFilesystemsRouter(filesystems)
 		require.NoError(t, err)
 
-		names := []string{}
-		for _, f := range files {
-			names = append(names, f.Name)
+		getNames := func(r *mock.Response) []string {
+			files := []api.FilesystemInfo{}
+			err := json.Unmarshal(r.Raw, &files)
+			require.NoError(t, err)
+
+			names := []string{}
+			for _, f := range files {
+				names = append(names, f.Name)
+			}
+			return names
 		}
-		return names
-	}
 
-	files := getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_start="+strconv.FormatInt(a.Unix(), 10), nil))
-	require.Equal(t, 4, len(files))
-	require.ElementsMatch(t, []string{"/a", "/b", "/c", "/d"}, files)
+		files := getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_start="+strconv.FormatInt(a.Unix(), 10), nil))
+		require.Equal(t, 4, len(files))
+		require.ElementsMatch(t, []string{"/a", "/b", "/c", "/d"}, files)
 
-	files = getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_start="+strconv.FormatInt(b.Unix(), 10), nil))
-	require.Equal(t, 3, len(files))
-	require.ElementsMatch(t, []string{"/b", "/c", "/d"}, files)
+		files = getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_start="+strconv.FormatInt(b.Unix(), 10), nil))
+		require.Equal(t, 3, len(files))
+		require.ElementsMatch(t, []string{"/b", "/c", "/d"}, files)
 
-	files = getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_end="+strconv.FormatInt(d.Unix(), 10), nil))
-	require.Equal(t, 4, len(files))
-	require.ElementsMatch(t, []string{"/a", "/b", "/c", "/d"}, files)
+		files = getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_end="+strconv.FormatInt(d.Unix(), 10), nil))
+		require.Equal(t, 4, len(files))
+		require.ElementsMatch(t, []string{"/a", "/b", "/c", "/d"}, files)
 
-	files = getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_start="+strconv.FormatInt(b.Unix(), 10)+"&lastmod_end="+strconv.FormatInt(c.Unix(), 10), nil))
-	require.Equal(t, 2, len(files))
-	require.ElementsMatch(t, []string{"/b", "/c"}, files)
+		files = getNames(mock.Request(t, http.StatusOK, router, "GET", "/foo?lastmod_start="+strconv.FormatInt(b.Unix(), 10)+"&lastmod_end="+strconv.FormatInt(c.Unix(), 10), nil))
+		require.Equal(t, 2, len(files))
+		require.ElementsMatch(t, []string{"/b", "/c"}, files)
+	})
 }
 
 func TestFilesystemsEscaping(t *testing.T) {
@@ -431,52 +442,62 @@ func TestFilesystemsDeleteFilesSize(t *testing.T) {
 }
 
 func TestFilesystemsDeleteFilesLastmod(t *testing.T) {
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
-	memfs.WriteFileReader("/a", strings.NewReader("a"), -1)
-	time.Sleep(1 * time.Second)
-	memfs.WriteFileReader("/b", strings.NewReader("b"), -1)
-	time.Sleep(1 * time.Second)
-	memfs.WriteFileReader("/c", strings.NewReader("c"), -1)
-	time.Sleep(1 * time.Second)
-	memfs.WriteFileReader("/d", strings.NewReader("d"), -1)
+	synctest.Test(t, func(t *testing.T) {
+		// Writing a file takes a moment, like in reality, because the times for filtering
+		// the files have a resolution of seconds
+		memfs.WriteFileReader("/a", strings.NewReader("a"), -1)
+		time.Sleep(time.Millisecond)
+		time.Sleep(1 * time.Second)
+		memfs.WriteFileReader("/b", strings.NewReader("b"), -1)
+		time.Sleep(time.Millisecond)
+		time.Sleep(1 * time.Second)
+		memfs.WriteFileReader("/c", strings.NewReader("c"), -1)
+		time.Sleep(time.Millisecond)
+		time.Sleep(1 * time.Second)
+		memfs.WriteFileReader("/d", strings.NewReader("d"), -1)
+		time.Sleep(time.Millisecond)
 
-	var b, c time.Time
+		var b, c time.Time
 
-	for _, f := range memfs.List("/", fs.ListOptions{}) {
-		if f.Name() == "/b" {
-			b = f.ModTime()
-		} else if f.Name() == "/c" {
-			c = f.ModTime()
+		for _, f := range memfs.List("/", fs.ListOptions{}) {
+			if f.Name() == "/b" {
+				b = f.ModTime()
+			} else if f.Name() == "/c" {
+				c = f.ModTime()
+			}
 		}
-	}
 
-	filesystems := []httpfs.FS{
-		{
-			Name:       "foo",
-			Mountpoint: "/foo",
-			AllowWrite: true,
-			Filesystem: memfs,
-		},
-	}
+		filesystems := []httpfs.FS{
+			{
+				Name:       "foo",
+				Mountpoint: "/foo",
+				AllowWrite: true,
+				Filesystem: memfs,
+			},
+		}
 
-	router, err := getDummyFilesystemsRouter(filesystems)
-	require.NoError(t, err)
-
-	getNames := func(r *mock.Response) []string {
-		files := []string{}
-		err := json.Unmarshal(r.Raw, &files)
+		router, err := getDummyFilesystemsRouter(filesystems)
 		require.NoError(t, err)
 
-		return files
-	}
+		getNames := func(r *mock.Response) []string {
+			files := []string{}
+			err := json.Unmarshal(r.Raw, &files)
+			require.NoError(t, err)
 
-	files := getNames(mock.Request(t, http.StatusOK, router, "DELETE", "/foo?glob=/**&lastmod_start="+strconv.FormatInt(b.Unix(), 10)+"&lastmod_end="+strconv.FormatInt(c.Unix(), 10), nil))
-	require.Equal(t, 2, len(files))
-	require.ElementsMatch(t, []string{"/b", "/c"}, files)
+			return files
+		}
 
-	require.Equal(t, int64(2), memfs.Files())
+		files := getNames(mock.Request(t, http.StatusOK, router, "DELETE", "/foo?glob=/**&lastmod_start="+strconv.FormatInt(b.Unix(), 10)+"&lastmod_end="+strconv.FormatInt(c.Unix(), 10), nil))
+		require.Equal(t, 2, len(files))
+		require.ElementsMatch(t, []string{"/b", "/c"}, files)
+
+		require.Equal(t, int64(2), memfs.Files())
+	})
 }
 
 func TestFilesystemsFileOperation(t *testing.T) {

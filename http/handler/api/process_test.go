@@ -18,6 +18,7 @@ import (
 	"github.com/datarhei/core/v16/io/fs"
 
 	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -493,6 +494,39 @@ func TestProcessReport(t *testing.T) {
 	mock.Validate(t, &api.ProcessReport{}, response.Data)
 }
 
+// requireProcessState waits until the process "test" has the given state.
+func requireProcessState(t *testing.T, router *echo.Echo, state string) {
+	t.Helper()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		response := mock.Request(c, http.StatusOK, router, "GET", "/test/state", nil)
+
+		x := api.ProcessState{}
+		require.NoError(c, json.Unmarshal(response.Raw, &x))
+		assert.Equal(c, state, x.State)
+	}, 10*time.Second, 50*time.Millisecond)
+}
+
+// lastExitedAt waits until the report history of the process "test" has n entries and
+// returns the time when the last of them exited.
+func lastExitedAt(t *testing.T, router *echo.Echo, n int) int64 {
+	t.Helper()
+
+	var exitedAt int64
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		response := mock.Request(c, http.StatusOK, router, "GET", "/test/report", nil)
+
+		x := api.ProcessReport{}
+		require.NoError(c, json.Unmarshal(response.Raw, &x))
+		require.Len(c, x.History, n)
+
+		exitedAt = x.History[n-1].ExitedAt
+	}, 10*time.Second, 50*time.Millisecond)
+
+	return exitedAt
+}
+
 func TestProcessReportAt(t *testing.T) {
 	router, err := getDummyRestreamRouter()
 	require.NoError(t, err)
@@ -505,7 +539,7 @@ func TestProcessReportAt(t *testing.T) {
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
 	mock.Request(t, http.StatusOK, router, "GET", "/test", nil)
 
-	time.Sleep(2 * time.Second)
+	requireProcessState(t, router, "running")
 
 	command = mock.Read(t, "./fixtures/commandStop.json")
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
@@ -515,7 +549,7 @@ func TestProcessReportAt(t *testing.T) {
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
 	mock.Request(t, http.StatusOK, router, "GET", "/test", nil)
 
-	time.Sleep(2 * time.Second)
+	requireProcessState(t, router, "running")
 
 	command = mock.Read(t, "./fixtures/commandStop.json")
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
@@ -561,17 +595,24 @@ func TestSearchReportHistory(t *testing.T) {
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
 	mock.Request(t, http.StatusOK, router, "GET", "/test", nil)
 
-	time.Sleep(2 * time.Second)
+	requireProcessState(t, router, "running")
 
 	command = mock.Read(t, "./fixtures/commandStop.json")
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
 	mock.Request(t, http.StatusOK, router, "GET", "/test", nil)
 
+	exitedAt := lastExitedAt(t, router, 1)
+
 	command = mock.Read(t, "./fixtures/commandStart.json")
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
 	mock.Request(t, http.StatusOK, router, "GET", "/test", nil)
 
-	time.Sleep(2 * time.Second)
+	requireProcessState(t, router, "running")
+
+	// The search has a resolution of seconds, the second process has to exit in a later second
+	require.Eventually(t, func() bool {
+		return time.Now().Unix() > exitedAt
+	}, 2*time.Second, 10*time.Millisecond)
 
 	command = mock.Read(t, "./fixtures/commandStop.json")
 	mock.Request(t, http.StatusOK, router, "PUT", "/test/command", command)
