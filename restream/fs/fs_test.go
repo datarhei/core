@@ -251,21 +251,17 @@ func TestUnsetCleanup(t *testing.T) {
 		cleanfs.WriteFileReader("/chunk_4.ts", strings.NewReader("chunk_4"), -1)
 		time.Sleep(time.Millisecond)
 
-		require.Eventually(t, func() bool {
-			if cleanfs.Files() != 4 {
-				return false
-			}
+		// Let the cleanup run a few times. Without the rules, it must not remove any file.
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
 
-			names := []string{}
+		names := []string{}
 
-			for _, f := range cleanfs.List("/", fs.ListOptions{Pattern: "/*.ts"}) {
-				names = append(names, f.Name())
-			}
+		for _, f := range cleanfs.List("/", fs.ListOptions{Pattern: "/*.ts"}) {
+			names = append(names, f.Name())
+		}
 
-			require.ElementsMatch(t, []string{"/chunk_1.ts", "/chunk_2.ts", "/chunk_3.ts", "/chunk_4.ts"}, names)
-
-			return true
-		}, 3*time.Second, time.Second)
+		require.ElementsMatch(t, []string{"/chunk_1.ts", "/chunk_2.ts", "/chunk_3.ts", "/chunk_4.ts"}, names)
 
 		cleanfs.Stop()
 	})
