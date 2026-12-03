@@ -942,6 +942,16 @@ func TestLogTransfer(t *testing.T) {
 
 	require.Equal(t, 1, len(log.History))
 
+	// An update with the same config doesn't change the process
+	err = rs.UpdateProcess(tid, process, false)
+	require.NoError(t, err)
+
+	log, _ = rs.GetProcessReport(tid)
+
+	require.Equal(t, 1, len(log.History))
+
+	// An update with a different config creates a new process, the history is transferred to it
+	process.Reference = "foobar"
 	err = rs.UpdateProcess(tid, process, false)
 	require.NoError(t, err)
 
@@ -1942,20 +1952,36 @@ func TestProcessCleanup(t *testing.T) {
 	require.NoError(t, err)
 
 	rsi.Start()
+	defer rsi.Stop()
 
 	rs := rsi.(*restream)
 
 	memfs, ok := rs.fs.list[0].(fs.Filesystem)
 	require.True(t, ok)
 
-	for i := 0; i < 10; i++ {
-		memfs.WriteFileReader(fmt.Sprintf("/foobar_%02d.dat", i), bytes.NewReader([]byte("hello")), -1)
+	countFiles := func() int {
+		return len(memfs.List("/", fs.ListOptions{
+			Pattern: "/foobar_*",
+		}))
 	}
 
-	files := memfs.List("/", fs.ListOptions{
-		Pattern: "/foobar_*",
-	})
-	require.Equal(t, 10, len(files))
+	writeFiles := func() {
+		for i := range 10 {
+			memfs.WriteFileReader(fmt.Sprintf("/foobar_%02d.dat", i), bytes.NewReader([]byte("hello")), -1)
+		}
+	}
+
+	// The cleanup keeps the given number of the 10 files
+	requireCleanup := func(n int, msg string) {
+		t.Helper()
+
+		require.Eventually(t, func() bool {
+			return countFiles() == n
+		}, 15*time.Second, 100*time.Millisecond, msg)
+	}
+
+	writeFiles()
+	require.Equal(t, 10, countFiles())
 
 	process := getDummyProcess()
 	process.ID = "foobar"
@@ -1971,62 +1997,33 @@ func TestProcessCleanup(t *testing.T) {
 	err = rsi.AddProcess(process)
 	require.NoError(t, err)
 
-	require.Eventually(t, func() bool {
-		files := memfs.List("/", fs.ListOptions{
-			Pattern: "/foobar_*",
-		})
+	requireCleanup(5, "after adding the process")
 
-		return len(files) == 5
-	}, 15*time.Second, 100*time.Millisecond)
+	// The files are written after the reload, such that only the cleanup rules of the
+	// reloaded process can remove them.
+	err = rsi.ReloadProcess(app.ProcessID{ID: process.ID})
+	require.NoError(t, err)
 
-	rsi.Stop()
+	writeFiles()
+	requireCleanup(5, "after reloading the process")
 
-	for i := 0; i < 10; i++ {
-		memfs.WriteFileReader(fmt.Sprintf("/foobar_%02d.dat", i), bytes.NewReader([]byte("hello")), -1)
-	}
-
-	files = memfs.List("/", fs.ListOptions{
-		Pattern: "/foobar_*",
-	})
-	require.Equal(t, 10, len(files))
-
-	rsi.ReloadProcess(app.ProcessID{ID: process.ID})
-
-	rsi.Start()
-
-	require.Eventually(t, func() bool {
-		files := memfs.List("/", fs.ListOptions{
-			Pattern: "/foobar_*",
-		})
-
-		return len(files) == 5
-	}, 15*time.Second, 100*time.Millisecond)
-
-	rsi.Stop()
-
-	for i := range 10 {
-		memfs.WriteFileReader(fmt.Sprintf("/foobar_%02d.dat", i), bytes.NewReader([]byte("hello")), -1)
-	}
-
-	files = memfs.List("/", fs.ListOptions{
-		Pattern: "/foobar_*",
-	})
-	require.Equal(t, 10, len(files))
-
+	// Same for an update, which creates a new process. The update changes the cleanup
+	// rules, such that it's visible whether the new rules apply.
 	process.Reference = "foobar"
-	rsi.UpdateProcess(app.ProcessID{ID: process.ID}, process, false)
+	process.Output[0].Cleanup[0].MaxFiles = 3
+	err = rsi.UpdateProcess(app.ProcessID{ID: process.ID}, process, false)
+	require.NoError(t, err)
+
+	writeFiles()
+	requireCleanup(3, "after updating the process")
+
+	// The cleanup rules are applied again after a restart of the restreamer
+	rsi.Stop()
+
+	writeFiles()
+	require.Equal(t, 10, countFiles())
 
 	rsi.Start()
 
-	require.Eventually(t, func() bool {
-		files := memfs.List("/", fs.ListOptions{
-			Pattern: "/foobar_*",
-		})
-
-		return len(files) == 5
-	}, 15*time.Second, 100*time.Millisecond)
-
-	rsi.Stop()
-
-	//task, ok := rs.tasks.Load(app.ProcessID{ID: process.ID})
+	requireCleanup(3, "after restarting the restreamer")
 }
