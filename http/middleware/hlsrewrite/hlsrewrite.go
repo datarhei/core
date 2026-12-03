@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/datarhei/core/v16/mem"
@@ -106,18 +107,45 @@ func (h *hlsrewrite) rewrite(c echo.Context, next echo.HandlerFunc) error {
 	res.Writer = writer
 
 	if rewrite {
-		if res.Status == 200 {
+		code := rewriter.code
+		if code == 0 {
+			code = res.Status
+			if code == 0 {
+				code = http.StatusOK
+			}
+		}
+
+		body := rewriter.buffer
+
+		if code == http.StatusOK {
 			// Rewrite the data befor sending it to the client
 			buffer := mem.Get()
 			defer mem.Put(buffer)
 
 			rewriter.rewrite(h.pathPrefix, buffer)
 
+			body = buffer
+
 			res.Header().Set("Cache-Control", "private")
-			res.Write(buffer.Bytes())
-		} else {
-			res.Write(rewriter.buffer.Bytes())
 		}
+
+		// The length of the rewritten data differs from the length of the file. For HEAD
+		// requests, the length of the rewritten data is unknown.
+		if req.Method == "HEAD" && code == http.StatusOK {
+			res.Header().Del("Content-Length")
+		} else {
+			res.Header().Set("Content-Length", strconv.Itoa(body.Len()))
+		}
+
+		// The handler wrote the header into the rewriter, such that the response is
+		// marked as committed, but nothing has been sent yet.
+		if res.Committed {
+			writer.WriteHeader(code)
+		} else {
+			res.WriteHeader(code)
+		}
+
+		res.Write(body.Bytes())
 
 		mem.Put(rewriter.buffer)
 	}
@@ -128,6 +156,13 @@ func (h *hlsrewrite) rewrite(c echo.Context, next echo.HandlerFunc) error {
 type hlsRewriter struct {
 	http.ResponseWriter
 	buffer *mem.Buffer
+	code   int
+}
+
+// WriteHeader keeps the status code, such that the header can be sent after the data
+// has been rewritten.
+func (g *hlsRewriter) WriteHeader(code int) {
+	g.code = code
 }
 
 func (g *hlsRewriter) Write(data []byte) (int, error) {
