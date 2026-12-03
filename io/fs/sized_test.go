@@ -3,6 +3,7 @@ package fs
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -332,19 +333,25 @@ func TestSizedFullSpacePurgeMulti(t *testing.T) {
 }
 
 func TestSizedPurgeOrder(t *testing.T) {
-	fs, _ := NewSizedFilesystem(newMemFS(), 10, true)
+	// The memory filesystem is created outside of the bubble, because the goroutine for its
+	// events doesn't end.
+	memfs := newMemFS()
 
-	data1 := strings.NewReader("xxxxx")
-	data2 := strings.NewReader("yyyyy")
-	data3 := strings.NewReader("zzzzz")
+	synctest.Test(t, func(t *testing.T) {
+		fs, _ := NewSizedFilesystem(memfs, 10, true)
 
-	fs.WriteFileReader("/foobar1", data1, -1)
-	time.Sleep(1 * time.Second)
-	fs.WriteFileReader("/foobar2", data2, -1)
-	time.Sleep(1 * time.Second)
-	fs.WriteFileReader("/foobar3", data3, -1)
+		data1 := strings.NewReader("xxxxx")
+		data2 := strings.NewReader("yyyyy")
+		data3 := strings.NewReader("zzzzz")
 
-	file := fs.Open("/foobar1")
+		fs.WriteFileReader("/foobar1", data1, -1)
+		time.Sleep(1 * time.Second)
+		fs.WriteFileReader("/foobar2", data2, -1)
+		time.Sleep(1 * time.Second)
+		fs.WriteFileReader("/foobar3", data3, -1)
 
-	require.Nil(t, file)
+		file := fs.Open("/foobar1")
+
+		require.Nil(t, file)
+	})
 }

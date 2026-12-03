@@ -3,6 +3,7 @@ package fs
 import (
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,17 @@ func startMinio(t *testing.T, path string) (*exec.Cmd, error) {
 	err = proc.Start()
 	require.NoError(t, err)
 
-	time.Sleep(5 * time.Second)
+	// Wait until MinIO is ready
+	require.Eventually(t, func() bool {
+		res, err := http.Get("http://127.0.0.1:9000/minio/health/live")
+		if err != nil {
+			return false
+		}
+
+		res.Body.Close()
+
+		return res.StatusCode == http.StatusOK
+	}, 30*time.Second, 100*time.Millisecond, "MinIO is not ready")
 
 	return proc, nil
 }
@@ -494,12 +505,14 @@ func testListSize(t *testing.T, fs Filesystem) {
 }
 
 func testListModified(t *testing.T, fs Filesystem) {
+	// The files need different modification times. The filesystems have a resolution
+	// of nanoseconds, a few milliseconds are enough.
 	fs.WriteFileReader("/a", strings.NewReader("a"), -1)
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	fs.WriteFileReader("/b", strings.NewReader("b"), -1)
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	fs.WriteFileReader("/c", strings.NewReader("c"), -1)
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	fs.WriteFileReader("/d", strings.NewReader("d"), -1)
 
 	cur := fs.Files()
