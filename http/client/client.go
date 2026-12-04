@@ -915,9 +915,7 @@ func (r *restclient) stream(ctx context.Context, method, path string, query *url
 		req.Header.Add("Content-Type", contentType)
 	}
 
-	if len(req.Header.Get("Accept-Encoding")) == 0 {
-		req.Header.Set("Accept-Encoding", "zstd, gzip")
-	}
+	req.Header.Set("Accept-Encoding", "zstd, gzip")
 
 	if r.accessToken.IsSet() {
 		if r.accessToken.IsExpired() {
