@@ -72,7 +72,12 @@ func (h *ClusterHandler) LogEvents(c echo.Context) error {
 	}
 	defer cancel()
 
-	enc := json.NewEncoder(res)
+	writer := newEventWriter(res)
+
+	flushTicker := time.NewTicker(eventFlushInterval)
+	defer flushTicker.Stop()
+
+	enc := json.NewEncoder(writer)
 	enc.SetIndent("", "")
 
 	filterEvent := func(event *api.LogEvent) bool {
@@ -91,16 +96,24 @@ func (h *ClusterHandler) LogEvents(c echo.Context) error {
 	event := api.LogEvent{}
 
 	if contentType == "text/event-stream" {
-		res.Write([]byte(":keepalive\n\n"))
-		res.Flush()
+		writer.Write([]byte(":keepalive\n\n"))
+		if err := writer.Flush(); err != nil {
+			return err
+		}
 
 		for {
 			select {
 			case <-reqctx.Done():
 				return nil
 			case <-ticker.C:
-				res.Write([]byte(":keepalive\n\n"))
-				res.Flush()
+				writer.Write([]byte(":keepalive\n\n"))
+				if err := writer.Flush(); err != nil {
+					return err
+				}
+			case <-flushTicker.C:
+				if err := writer.Flush(); err != nil {
+					return err
+				}
 			case e, ok := <-evts:
 				if !ok {
 					return fmt.Errorf("channel closed")
@@ -112,25 +125,32 @@ func (h *ClusterHandler) LogEvents(c echo.Context) error {
 					continue
 				}
 
-				res.Write([]byte("event: " + event.Component + "\ndata: "))
+				writer.Write([]byte("event: " + event.Component + "\ndata: "))
 				if err := enc.Encode(event); err != nil {
 					return err
 				}
-				res.Write([]byte("\n"))
-				res.Flush()
+				writer.Write([]byte("\n"))
 			}
 		}
 	} else {
-		res.Write([]byte("{\"event\": \"keepalive\"}\n"))
-		res.Flush()
+		writer.Write([]byte("{\"event\": \"keepalive\"}\n"))
+		if err := writer.Flush(); err != nil {
+			return err
+		}
 
 		for {
 			select {
 			case <-reqctx.Done():
 				return nil
 			case <-ticker.C:
-				res.Write([]byte("{\"event\": \"keepalive\"}\n"))
-				res.Flush()
+				writer.Write([]byte("{\"event\": \"keepalive\"}\n"))
+				if err := writer.Flush(); err != nil {
+					return err
+				}
+			case <-flushTicker.C:
+				if err := writer.Flush(); err != nil {
+					return err
+				}
 			case e, ok := <-evts:
 				if !ok {
 					return fmt.Errorf("channel closed")
@@ -163,7 +183,6 @@ func (h *ClusterHandler) LogEvents(c echo.Context) error {
 				if err := enc.Encode(event); err != nil {
 					return err
 				}
-				res.Flush()
 			}
 		}
 	}
@@ -220,7 +239,12 @@ func (h *ClusterHandler) ProcessEvents(c echo.Context) error {
 	res.Header().Set(echo.HeaderConnection, "close")
 	res.WriteHeader(http.StatusOK)
 
-	enc := json.NewEncoder(res)
+	writer := newEventWriter(res)
+
+	flushTicker := time.NewTicker(eventFlushInterval)
+	defer flushTicker.Stop()
+
+	enc := json.NewEncoder(writer)
 	enc.SetIndent("", "")
 
 	filterEvent := func(event *api.ProcessEvent) bool {
@@ -238,11 +262,14 @@ func (h *ClusterHandler) ProcessEvents(c echo.Context) error {
 		case <-reqctx.Done():
 			return nil
 		case <-keepaliveTicker.C:
-			_, err := res.Write([]byte("{\"type\":\"keepalive\"}\n"))
-			if err != nil {
+			writer.Write([]byte("{\"type\":\"keepalive\"}\n"))
+			if err := writer.Flush(); err != nil {
 				return err
 			}
-			res.Flush()
+		case <-flushTicker.C:
+			if err := writer.Flush(); err != nil {
+				return err
+			}
 		case e, ok := <-evts:
 			if !ok {
 				return fmt.Errorf("channel closed")
@@ -276,7 +303,6 @@ func (h *ClusterHandler) ProcessEvents(c echo.Context) error {
 			if err := enc.Encode(event); err != nil {
 				return err
 			}
-			res.Flush()
 		}
 	}
 }
