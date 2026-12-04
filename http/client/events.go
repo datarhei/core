@@ -10,20 +10,15 @@ import (
 
 	"github.com/datarhei/core/v16/encoding/json"
 	"github.com/datarhei/core/v16/http/api"
-	"github.com/datarhei/core/v16/mem"
 )
 
 func (r *restclient) LogEvents(ctx context.Context, filters api.LogEventFilters) (<-chan api.LogEventRaw, error) {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
-	e := json.NewEncoder(buf)
-	e.Encode(filters)
+	body := jsonBody(filters)
 
 	header := make(http.Header)
 	header.Set("Accept", "application/x-json-stream")
 
-	stream, err := r.stream(ctx, "POST", "/v3/events", nil, header, "application/json", buf.Reader())
+	stream, err := r.stream(ctx, "POST", "/v3/events", nil, header, "application/json", body)
 	if err != nil {
 		return nil, err
 	}
@@ -86,16 +81,12 @@ func (r *restclient) MediaEvents(ctx context.Context, storage, pattern string) (
 }
 
 func (r *restclient) ProcessEvents(ctx context.Context, filters api.ProcessEventFilters) (<-chan api.ProcessEventRaw, error) {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
-	e := json.NewEncoder(buf)
-	e.Encode(filters)
+	body := jsonBody(filters)
 
 	header := make(http.Header)
 	header.Set("Accept", "application/x-json-stream")
 
-	stream, err := r.stream(ctx, "POST", "/v3/events/process", nil, header, "application/json", buf.Reader())
+	stream, err := r.stream(ctx, "POST", "/v3/events/process", nil, header, "application/json", body)
 	if err != nil {
 		return nil, err
 	}

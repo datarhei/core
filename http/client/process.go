@@ -7,7 +7,6 @@ import (
 
 	"github.com/datarhei/core/v16/encoding/json"
 	"github.com/datarhei/core/v16/http/api"
-	"github.com/datarhei/core/v16/mem"
 	"github.com/datarhei/core/v16/restream/app"
 )
 
@@ -67,16 +66,12 @@ func (r *restclient) Process(id app.ProcessID, filter []string) (api.Process, er
 }
 
 func (r *restclient) ProcessAdd(p *app.Config, metadata map[string]interface{}) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
 	config := api.ProcessConfig{}
 	config.Unmarshal(p, metadata)
 
-	e := json.NewEncoder(buf)
-	e.Encode(config)
+	body := jsonBody(config)
 
-	_, err := r.call("POST", "/v3/process", nil, nil, "application/json", buf.Reader())
+	_, err := r.call("POST", "/v3/process", nil, nil, "application/json", body)
 	if err != nil {
 		return err
 	}
@@ -85,14 +80,10 @@ func (r *restclient) ProcessAdd(p *app.Config, metadata map[string]interface{}) 
 }
 
 func (r *restclient) ProcessUpdate(id app.ProcessID, p *app.Config, metadata map[string]any, force bool) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
 	config := api.ProcessConfig{}
 	config.Unmarshal(p, metadata)
 
-	e := json.NewEncoder(buf)
-	e.Encode(config)
+	body := jsonBody(config)
 
 	query := &url.Values{}
 	query.Set("domain", id.Domain)
@@ -101,7 +92,7 @@ func (r *restclient) ProcessUpdate(id app.ProcessID, p *app.Config, metadata map
 		query.Set("force", "restart")
 	}
 
-	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID), query, nil, "application/json", buf.Reader())
+	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID), query, nil, "application/json", body)
 	if err != nil {
 		return err
 	}
@@ -110,19 +101,15 @@ func (r *restclient) ProcessUpdate(id app.ProcessID, p *app.Config, metadata map
 }
 
 func (r *restclient) ProcessReportSet(id app.ProcessID, report *app.Report) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
 	data := api.ProcessReport{}
 	data.Unmarshal(report)
 
-	e := json.NewEncoder(buf)
-	e.Encode(data)
+	body := jsonBody(data)
 
 	query := &url.Values{}
 	query.Set("domain", id.Domain)
 
-	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID)+"/report", query, nil, "application/json", buf.Reader())
+	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID)+"/report", query, nil, "application/json", body)
 	if err != nil {
 		return err
 	}
@@ -141,11 +128,7 @@ func (r *restclient) ProcessDelete(id app.ProcessID, purge bool) error {
 }
 
 func (r *restclient) ProcessCommand(id app.ProcessID, command, reason string) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
-	e := json.NewEncoder(buf)
-	e.Encode(api.Command{
+	body := jsonBody(api.Command{
 		Command: command,
 		Reason:  reason,
 	})
@@ -153,7 +136,7 @@ func (r *restclient) ProcessCommand(id app.ProcessID, command, reason string) er
 	query := &url.Values{}
 	query.Set("domain", id.Domain)
 
-	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID)+"/command", query, nil, "application/json", buf.Reader())
+	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID)+"/command", query, nil, "application/json", body)
 
 	return err
 }
@@ -181,16 +164,12 @@ func (r *restclient) ProcessMetadata(id app.ProcessID, key string) (api.Metadata
 }
 
 func (r *restclient) ProcessMetadataSet(id app.ProcessID, key string, metadata api.Metadata) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
-	e := json.NewEncoder(buf)
-	e.Encode(metadata)
+	body := jsonBody(metadata)
 
 	query := &url.Values{}
 	query.Set("domain", id.Domain)
 
-	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID)+"/metadata/"+url.PathEscape(key), query, nil, "application/json", buf.Reader())
+	_, err := r.call("PUT", "/v3/process/"+url.PathEscape(id.ID)+"/metadata/"+url.PathEscape(key), query, nil, "application/json", body)
 
 	return err
 }
@@ -214,16 +193,12 @@ func (r *restclient) ProcessProbe(id app.ProcessID) (api.Probe, error) {
 func (r *restclient) ProcessProbeConfig(p *app.Config) (api.Probe, error) {
 	var probe api.Probe
 
-	buf := mem.Get()
-	defer mem.Put(buf)
-
 	config := api.ProcessConfig{}
 	config.Unmarshal(p, nil)
 
-	e := json.NewEncoder(buf)
-	e.Encode(config)
+	body := jsonBody(config)
 
-	data, err := r.call("POST", "/v3/process/probe", nil, nil, "application/json", buf.Reader())
+	data, err := r.call("POST", "/v3/process/probe", nil, nil, "application/json", body)
 	if err != nil {
 		return probe, err
 	}
@@ -234,16 +209,12 @@ func (r *restclient) ProcessProbeConfig(p *app.Config) (api.Probe, error) {
 }
 
 func (r *restclient) ProcessValidateConfig(p *app.Config) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
 	config := api.ProcessConfig{}
 	config.Unmarshal(p, nil)
 
-	e := json.NewEncoder(buf)
-	e.Encode(config)
+	body := jsonBody(config)
 
-	_, err := r.call("POST", "/v3/process/validate", nil, nil, "application/json", buf.Reader())
+	_, err := r.call("POST", "/v3/process/validate", nil, nil, "application/json", body)
 	if err != nil {
 		return err
 	}

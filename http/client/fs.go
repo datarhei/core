@@ -10,7 +10,6 @@ import (
 
 	"github.com/datarhei/core/v16/encoding/json"
 	"github.com/datarhei/core/v16/http/api"
-	"github.com/datarhei/core/v16/mem"
 )
 
 const (
@@ -115,9 +114,6 @@ func (r *restclient) FilesystemAddFile(storage, path string, data io.Reader) err
 }
 
 func (r *restclient) FilesystemOperation(operation, dst, src string, ratelimit uint64) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
 	p := api.FilesystemOperation{
 		Operation: operation,
 		Source:    src,
@@ -125,10 +121,14 @@ func (r *restclient) FilesystemOperation(operation, dst, src string, ratelimit u
 		RateLimit: ratelimit,
 	}
 
-	e := json.NewEncoder(buf)
-	e.Encode(p)
+	// The operation can take long, e.g. with a rate limit, therefore without the timeout of call
+	res, err := r.stream(context.Background(), "PUT", "/v3/fs", nil, nil, "application/json", jsonBody(p))
+	if err != nil {
+		return err
+	}
 
-	_, err := r.stream(context.Background(), "PUT", "/v3/fs", nil, nil, "application/json", buf.Reader())
+	// Read and close the response, otherwise the connection stays open
+	io.Copy(io.Discard, res)
 
-	return err
+	return res.Close()
 }

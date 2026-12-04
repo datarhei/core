@@ -6,7 +6,6 @@ import (
 
 	"github.com/datarhei/core/v16/encoding/json"
 	"github.com/datarhei/core/v16/http/api"
-	"github.com/datarhei/core/v16/mem"
 	"github.com/datarhei/core/v16/restream/app"
 )
 
@@ -63,15 +62,11 @@ func (r *restclient) PlayoutReopenInput(id app.ProcessID, inputid string) error 
 }
 
 func (r *restclient) PlayoutLoop(id app.ProcessID, inputid string, command api.PlayoutLoopCommand) error {
-	buf := mem.Get()
-	defer mem.Put(buf)
-
-	e := json.NewEncoder(buf)
-	e.Encode(command)
+	body := jsonBody(command)
 
 	path, query := playoutPath(id, inputid, "/loop")
 
-	_, err := r.call("PUT", path, query, nil, "application/json", buf.Reader())
+	_, err := r.call("PUT", path, query, nil, "application/json", body)
 
 	return err
 }

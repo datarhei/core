@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -15,7 +16,6 @@ import (
 	"github.com/datarhei/core/v16/glob"
 	"github.com/datarhei/core/v16/http/api"
 	"github.com/datarhei/core/v16/http/errors"
-	"github.com/datarhei/core/v16/mem"
 	"github.com/datarhei/core/v16/restream/app"
 
 	"github.com/Masterminds/semver/v3"
@@ -664,13 +664,9 @@ func (r *restclient) login() error {
 		login.Password = r.password
 	}
 
-	buf := mem.Get()
-	defer mem.Put(buf)
+	body := jsonBody(login)
 
-	e := json.NewEncoder(buf)
-	e.Encode(login)
-
-	req, err := http.NewRequest("POST", r.address+r.prefix+"/login", buf.Reader())
+	req, err := http.NewRequest("POST", r.address+r.prefix+"/login", body)
 	if err != nil {
 		return err
 	}
@@ -680,7 +676,7 @@ func (r *restclient) login() error {
 		req.Header.Add("Authorization", "Bearer "+r.auth0Token)
 	}
 
-	status, body, err := r.request(req)
+	status, data, err := r.requestAll(req)
 	if err != nil {
 		return err
 	}
@@ -688,8 +684,6 @@ func (r *restclient) login() error {
 	if status != 200 {
 		return fmt.Errorf("wrong username and/or password")
 	}
-
-	data, _ := io.ReadAll(body)
 
 	jwt := api.JWT{}
 
@@ -768,7 +762,7 @@ func (r *restclient) refresh() error {
 
 	req.Header.Add("Authorization", "Bearer "+r.refreshToken.String())
 
-	status, body, err := r.request(req)
+	status, data, err := r.requestAll(req)
 	if err != nil {
 		return err
 	}
@@ -776,8 +770,6 @@ func (r *restclient) refresh() error {
 	if status != 200 {
 		return fmt.Errorf("invalid refresh token")
 	}
-
-	data, _ := io.ReadAll(body)
 
 	jwt := api.JWTRefresh{}
 
@@ -806,23 +798,36 @@ func (r *restclient) info() (api.About, error) {
 		req.Header.Add("Authorization", "Bearer "+r.accessToken.String())
 	}
 
-	status, body, _ := r.request(req)
+	status, data, _ := r.requestAll(req)
 	if status == http.StatusUnauthorized {
 		req.Header.Del("Authorization")
-		status, body, _ = r.request(req)
+		status, data, _ = r.requestAll(req)
 	}
 
 	if status != 200 {
 		return api.About{}, fmt.Errorf("access to API failed (%d)", status)
 	}
 
-	data, _ := io.ReadAll(body)
-
 	about := api.About{}
 
 	json.Unmarshal(data, &about)
 
 	return about, nil
+}
+
+// requestAll sends the request and returns the status and the whole body of the response. The
+// response is always closed, such that the connection can be reused.
+func (r *restclient) requestAll(req *http.Request) (int, []byte, error) {
+	status, body, err := r.request(req)
+	if err != nil {
+		return status, nil, err
+	}
+
+	defer body.Close()
+
+	data, err := io.ReadAll(body)
+
+	return status, data, err
 }
 
 func (r *restclient) request(req *http.Request) (int, io.ReadCloser, error) {
@@ -977,4 +982,16 @@ func (r *restclient) call(method, path string, query *url.Values, header http.He
 	}
 
 	return x, err
+}
+
+// jsonBody returns the JSON encoding of v as a request body. The body is not a buffer from the
+// pool, because a request keeps a reference to its body, e.g. to send it again, also after the
+// call returned. A pooled buffer would be reused meanwhile, and the request would keep its memory.
+func jsonBody(v any) io.Reader {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return bytes.NewReader(nil)
+	}
+
+	return bytes.NewReader(data)
 }

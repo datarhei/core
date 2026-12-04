@@ -177,6 +177,8 @@ func (s *checker) check() error {
 		return err
 	}
 
+	defer res.Body.Close()
+
 	if res.StatusCode != 200 {
 		return fmt.Errorf("request failed: %s", http.StatusText(res.StatusCode))
 	}

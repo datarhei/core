@@ -153,6 +153,8 @@ func (a *api) refreshAccessToken(refreshToken string) error {
 		return err
 	}
 
+	defer res.Body.Close()
+
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if res.StatusCode == 401 {
 
@@ -203,6 +205,8 @@ func (a *api) call(method, path string, body io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	defer res.Body.Close()
 
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if res.StatusCode == 401 {
