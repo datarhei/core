@@ -1,7 +1,9 @@
 package client
 
 import (
+	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,12 +16,15 @@ import (
 
 	"github.com/datarhei/core/v16/encoding/json"
 	"github.com/datarhei/core/v16/http/api"
+	"github.com/datarhei/core/v16/http/middleware/compress"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 )
 
 // leakCore is a fake core that counts the connections of its clients. A client that doesn't
 // read and close a response can't reuse its connection, and opens a new one for the next request.
+// Its responses go through the compress middleware of the core.
 type leakCore struct {
 	server *httptest.Server
 	conns  atomic.Int64
@@ -30,10 +35,21 @@ type leakCore struct {
 
 	lock       sync.Mutex
 	operations []api.FilesystemOperation
+	encodings  map[string]encodings // Encodings of the last request and response per path
 }
 
+type encodings struct {
+	accept  string // Accept-Encoding of the request
+	content string // Content-Encoding of the response
+}
+
+// eventLines is the number of events in each event stream of the leakCore
+const eventLines = 100
+
 func newLeakCore(t *testing.T) *leakCore {
-	core := &leakCore{}
+	core := &leakCore{
+		encodings: map[string]encodings{},
+	}
 	core.loginStatus.Store(http.StatusOK)
 	core.refreshStatus.Store(http.StatusOK)
 
@@ -41,8 +57,18 @@ func newLeakCore(t *testing.T) *leakCore {
 	// read or closed by the client
 	errorBody := `{"code":401,"message":"` + strings.Repeat("x", 64*1024) + `"}`
 
-	core.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+
+		defer func() {
+			core.lock.Lock()
+			defer core.lock.Unlock()
+
+			core.encodings[r.URL.Path] = encodings{
+				accept:  r.Header.Get("Accept-Encoding"),
+				content: w.Header().Get("Content-Encoding"),
+			}
+		}()
 
 		switch r.URL.Path {
 		case "/api":
@@ -92,10 +118,35 @@ func newLeakCore(t *testing.T) *leakCore {
 
 			// A response that is larger than what the transport reads ahead
 			w.Write([]byte(strings.Repeat("x", 64*1024)))
+		case "/api/v3/fs/mem/file.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			w.Write([]byte(strings.Repeat("x", 64*1024)))
+		case "/api/v3/events", "/api/v3/events/process", "/api/v3/events/media/mem":
+			w.Header().Set("Content-Type", "application/x-json-stream")
+
+			// Each event is flushed, like the event handlers of the core do
+			for i := range eventLines {
+				if r.URL.Path == "/api/v3/events/media/mem" {
+					json.NewEncoder(w).Encode(api.MediaEvent{Action: "create", Name: fmt.Sprintf("/file%d", i)})
+				} else {
+					fmt.Fprintf(w, "{\"event\":%d}\n", i)
+				}
+				w.(http.Flusher).Flush()
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
+	})
+
+	router := echo.New()
+	router.Use(compress.NewWithConfig(compress.Config{
+		Level:        compress.BestSpeed,
+		Schemes:      []string{"gzip"},
+		ContentTypes: []string{"application/json", "application/x-json-stream", "text/plain"},
 	}))
+	router.Any("/*", echo.WrapHandler(handler))
+
+	core.server = httptest.NewUnstartedServer(router)
 
 	core.server.Config.ConnState = func(c net.Conn, state http.ConnState) {
 		if state == http.StateNew {
@@ -212,4 +263,81 @@ func TestInfoUnauthorizedClosesResponse(t *testing.T) {
 
 func b64(s string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(s))
+}
+
+func TestEventStreamsAreNotCompressed(t *testing.T) {
+	core := newLeakCore(t)
+
+	client, err := New(Config{
+		Address:  core.server.URL,
+		Username: "admin",
+		Password: "secret",
+		Client:   sharedHTTPClient(),
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	logs, err := client.LogEvents(ctx, api.LogEventFilters{})
+	require.NoError(t, err)
+
+	processes, err := client.ProcessEvents(ctx, api.ProcessEventFilters{})
+	require.NoError(t, err)
+
+	media, err := client.MediaEvents(ctx, "mem", "/**")
+	require.NoError(t, err)
+
+	i := 0
+	for e := range logs {
+		require.Equal(t, fmt.Sprintf("{\"event\":%d}", i), string(e))
+		i++
+	}
+	require.Equal(t, eventLines, i)
+
+	i = 0
+	for e := range processes {
+		require.Equal(t, fmt.Sprintf("{\"event\":%d}", i), string(e))
+		i++
+	}
+	require.Equal(t, eventLines, i)
+
+	i = 0
+	for e := range media {
+		require.Equal(t, api.MediaEvent{Action: "create", Name: fmt.Sprintf("/file%d", i)}, e)
+		i++
+	}
+	require.Equal(t, eventLines, i)
+
+	core.lock.Lock()
+	defer core.lock.Unlock()
+
+	for _, path := range []string{"/api/v3/events", "/api/v3/events/process", "/api/v3/events/media/mem"} {
+		require.Equal(t, encodings{accept: "identity", content: ""}, core.encodings[path], path)
+	}
+}
+
+func TestFilesAreCompressed(t *testing.T) {
+	core := newLeakCore(t)
+
+	client, err := New(Config{
+		Address:  core.server.URL,
+		Username: "admin",
+		Password: "secret",
+		Client:   sharedHTTPClient(),
+	})
+	require.NoError(t, err)
+
+	file, err := client.FilesystemGetFile("mem", "/file.txt")
+	require.NoError(t, err)
+
+	data, err := io.ReadAll(file)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	require.Equal(t, strings.Repeat("x", 64*1024), string(data))
+
+	core.lock.Lock()
+	defer core.lock.Unlock()
+
+	require.Equal(t, encodings{accept: "zstd, gzip", content: "gzip"}, core.encodings["/api/v3/fs/mem/file.txt"])
 }

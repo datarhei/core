@@ -12,11 +12,21 @@ import (
 	"github.com/datarhei/core/v16/http/api"
 )
 
+// eventStreamHeader returns the header for requesting an event stream. The stream is requested
+// uncompressed: the server flushes the stream after each event, such that each event would be
+// compressed on its own. That costs CPU on both ends for little benefit.
+func eventStreamHeader() http.Header {
+	header := make(http.Header)
+	header.Set("Accept", "application/x-json-stream")
+	header.Set("Accept-Encoding", "identity")
+
+	return header
+}
+
 func (r *restclient) LogEvents(ctx context.Context, filters api.LogEventFilters) (<-chan api.LogEventRaw, error) {
 	body := jsonBody(filters)
 
-	header := make(http.Header)
-	header.Set("Accept", "application/x-json-stream")
+	header := eventStreamHeader()
 
 	stream, err := r.stream(ctx, "POST", "/v3/events", nil, header, "application/json", body)
 	if err != nil {
@@ -31,8 +41,7 @@ func (r *restclient) LogEvents(ctx context.Context, filters api.LogEventFilters)
 }
 
 func (r *restclient) MediaEvents(ctx context.Context, storage, pattern string) (<-chan api.MediaEvent, error) {
-	header := make(http.Header)
-	header.Set("Accept", "application/x-json-stream")
+	header := eventStreamHeader()
 	header.Set("Connection", "close")
 
 	query := &url.Values{}
@@ -83,8 +92,7 @@ func (r *restclient) MediaEvents(ctx context.Context, storage, pattern string) (
 func (r *restclient) ProcessEvents(ctx context.Context, filters api.ProcessEventFilters) (<-chan api.ProcessEventRaw, error) {
 	body := jsonBody(filters)
 
-	header := make(http.Header)
-	header.Set("Accept", "application/x-json-stream")
+	header := eventStreamHeader()
 
 	stream, err := r.stream(ctx, "POST", "/v3/events/process", nil, header, "application/json", body)
 	if err != nil {
