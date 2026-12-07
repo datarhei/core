@@ -210,13 +210,14 @@ type States struct {
 
 // Process represents a ffmpeg process
 type process struct {
-	binary  string
-	args    []string
-	cmdArgs []string
-	cmd     *exec.Cmd
-	pid     atomic.Int32
-	stdout  io.ReadCloser
-	state   struct {
+	binary      string
+	args        []string
+	cmdArgs     []string     // The arguments of the current or last run, protected by cmdArgsLock
+	cmdArgsLock sync.RWMutex // Status reads cmdArgs while start writes it
+	cmd         *exec.Cmd
+	pid         atomic.Int32
+	stdout      io.ReadCloser
+	state       struct {
 		state  stateType
 		time   time.Time
 		states States
@@ -584,8 +585,10 @@ func (p *process) Status() Status {
 		},
 	}
 
+	p.cmdArgsLock.RLock()
 	s.CommandArgs = make([]string, len(p.cmdArgs))
 	copy(s.CommandArgs, p.cmdArgs)
+	p.cmdArgsLock.RUnlock()
 
 	if order == "start" && !state.IsRunning() {
 		p.reconn.lock.Lock()
@@ -700,7 +703,9 @@ func (p *process) start() error {
 			return err
 		}
 
+		p.cmdArgsLock.Lock()
 		p.cmdArgs = args
+		p.cmdArgsLock.Unlock()
 	}
 
 	p.cmd = exec.Command(p.binary, args...)

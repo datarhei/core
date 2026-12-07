@@ -1006,3 +1006,55 @@ func TestProcessStopWhileStartFails(t *testing.T) {
 
 	require.Equal(t, []string{"Details: stopped while running"}, details)
 }
+
+func TestProcessStatusWhileStarting(t *testing.T) {
+	t.Parallel()
+
+	n := atomic.Int64{}
+
+	p, err := New(Config{
+		Binary:         "sleep",
+		Args:           []string{"0"},
+		Reconnect:      true,
+		ReconnectDelay: 10 * time.Millisecond,
+		OnBeforeStart: func(a []string) ([]string, error) {
+			// Different arguments for each start, all of the same form
+			return []string{fmt.Sprintf("0.0%d", n.Add(1)%10)}, nil
+		},
+		Resources: newResources(),
+	})
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	checked := make(chan struct{})
+
+	// Read the status while the process starts again and again
+	go func() {
+		defer close(checked)
+
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+
+			args := p.Status().CommandArgs
+			if len(args) != 1 || !strings.HasPrefix(args[0], "0") {
+				t.Errorf("incomplete command line: %q", args)
+				return
+			}
+		}
+	}()
+
+	require.NoError(t, p.Start())
+
+	require.Eventually(t, func() bool {
+		return n.Load() > 20
+	}, 10*time.Second, 10*time.Millisecond)
+
+	close(done)
+	<-checked
+
+	require.NoError(t, p.Stop(true, ""))
+}
