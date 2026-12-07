@@ -841,6 +841,11 @@ func (p *process) stop(wait bool, reason string, delayReconnect time.Duration) e
 		break
 	}
 
+	// The start may have failed while waiting, then there's nothing to stop
+	if !p.isRunning() {
+		return nil
+	}
+
 	// If the process is already in the finishing state, don't do anything
 	if p.getState() == stateFinishing {
 		return nil

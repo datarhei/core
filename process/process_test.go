@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -902,4 +905,104 @@ func BenchmarkScannerBytes(b *testing.B) {
 	}
 
 	fmt.Printf("%s\n", lastline)
+}
+
+// lockedParser is a parser that records the lines and can be read while the process runs.
+type lockedParser struct {
+	lock  sync.Mutex
+	lines []string
+}
+
+func (p *lockedParser) Parse(line []byte) uint64 {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	p.lines = append(p.lines, string(line))
+
+	return 1
+}
+
+func (p *lockedParser) Stop(string, Usage) {}
+func (p *lockedParser) ResetStats()        {}
+func (p *lockedParser) ResetLog()          {}
+func (p *lockedParser) Log() []Line        { return nil }
+func (p *lockedParser) IsRunning() bool    { return true }
+
+func (p *lockedParser) Lines() []string {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	return append([]string{}, p.lines...)
+}
+
+func TestProcessStopWhileStartFails(t *testing.T) {
+	t.Parallel()
+
+	failing := atomic.Bool{}
+	parser := &lockedParser{}
+
+	p, err := New(Config{
+		Binary:         "sleep",
+		Args:           []string{"10"},
+		Parser:         parser,
+		Reconnect:      true,
+		ReconnectDelay: 100 * time.Millisecond,
+		OnBeforeStart: func(a []string) ([]string, error) {
+			if failing.Load() {
+				// The start takes a while and fails, e.g. because resolving the
+				// arguments is slow
+				time.Sleep(time.Second)
+				return nil, fmt.Errorf("start failed")
+			}
+
+			return a, nil
+		},
+		Resources: newResources(),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, p.Start())
+
+	require.Eventually(t, func() bool {
+		return p.Status().State == "running"
+	}, 10*time.Second, 50*time.Millisecond)
+
+	// The process exits, the restart fails after a while
+	failing.Store(true)
+	require.NoError(t, syscall.Kill(int(p.Status().PID), syscall.SIGKILL))
+
+	require.Eventually(t, func() bool {
+		return p.Status().State == "starting"
+	}, 10*time.Second, 10*time.Millisecond)
+
+	// Stopping while the start fails is not an error, and doesn't signal the
+	// process of the previous run
+	require.NoError(t, p.Stop(true, "stopped while starting"))
+
+	status := p.Status()
+	require.Equal(t, "failed", status.State)
+	require.Equal(t, "stop", status.Order)
+
+	for _, line := range parser.Lines() {
+		require.NotContains(t, line, "process already finished")
+	}
+
+	// The next run doesn't end with the reason of that stop
+	failing.Store(false)
+	require.NoError(t, p.Start())
+
+	require.Eventually(t, func() bool {
+		return p.Status().State == "running"
+	}, 10*time.Second, 50*time.Millisecond)
+
+	require.NoError(t, p.Stop(true, "stopped while running"))
+
+	details := []string{}
+	for _, line := range parser.Lines() {
+		if strings.HasPrefix(line, "Details: ") {
+			details = append(details, line)
+		}
+	}
+
+	require.Equal(t, []string{"Details: stopped while running"}, details)
 }
