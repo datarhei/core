@@ -208,13 +208,26 @@ func (m *processMatcher) Parse(data []byte) (Process, error) {
 		return p, fmt.Errorf("comment")
 	}
 
-	columns := m.re.Split(strings.TrimSpace(line), -1)
-	if len(columns) == 0 {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return p, fmt.Errorf("empty line")
+	}
+
+	if len(m.mapping) == 0 {
+		return p, fmt.Errorf("no header")
+	}
+
+	columns := m.re.Split(trimmed, -1)
+	if columns[0] == line {
 		return p, fmt.Errorf("no matches found")
 	}
 
-	if columns[0] == line {
-		return p, fmt.Errorf("no matches found")
+	// The line must have all the columns that are read. A line can be incomplete, e.g. if
+	// nvidia-smi has been interrupted.
+	for _, name := range []string{"gpu", "pid", "sm", "enc", "dec", "fb"} {
+		if index, ok := m.mapping[name]; ok && index >= len(columns) {
+			return p, fmt.Errorf("incomplete line")
+		}
 	}
 
 	if index, ok := m.mapping["gpu"]; ok {

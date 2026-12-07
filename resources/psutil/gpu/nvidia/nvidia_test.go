@@ -514,3 +514,76 @@ func TestNvidiaGPUProcess(t *testing.T) {
 		Decoder: 7,
 	}, proc)
 }
+
+func TestProcessMatcherIncompleteLines(t *testing.T) {
+	header := "# gpu        pid  type    sm   mem   enc   dec    fb   command"
+
+	// A data line before the header can't be parsed
+	matcher := newProcessMatcher()
+
+	_, err := matcher.Parse([]byte("    0       7372     C     42     1     12     34   136   ffmpeg"))
+	require.Error(t, err)
+
+	_, err = matcher.Parse([]byte(header))
+	require.Error(t, err)
+
+	for _, line := range []string{
+		"",
+		"\n",
+		"   ",
+		"\t \n",
+		"    0",
+		"    0       1234     C",
+		"    0       1234     C     42     1     12     34",
+	} {
+		require.NotPanics(t, func() {
+			_, err := matcher.Parse([]byte(line))
+			require.Error(t, err, "%q", line)
+		}, "%q", line)
+	}
+
+	// After incomplete lines, complete lines are parsed again
+	p, err := matcher.Parse([]byte("    0       7372     C     42     1     12     34   136   ffmpeg\n"))
+	require.NoError(t, err)
+	require.Equal(t, Process{Index: 0, PID: 7372, Memory: 136 * 1024 * 1024, Usage: 42, Encoder: 12, Decoder: 34}, p)
+
+	// The name of the command is not needed, and more columns don't matter
+	p, err = matcher.Parse([]byte("    1       7373     C     5     1     -     -   10"))
+	require.NoError(t, err)
+	require.Equal(t, Process{Index: 1, PID: 7373, Memory: 10 * 1024 * 1024, Usage: 5}, p)
+
+	p, err = matcher.Parse([]byte("    1       7374     C     5     1     2     3   10   ffmpeg -i input"))
+	require.NoError(t, err)
+	require.Equal(t, Process{Index: 1, PID: 7374, Memory: 10 * 1024 * 1024, Usage: 5, Encoder: 2, Decoder: 3}, p)
+}
+
+func TestWriterProcessIncompleteLines(t *testing.T) {
+	wr := &writerProcess{
+		ch:         make(chan Process, 32),
+		terminator: []byte("\n"),
+		matcher:    newProcessMatcher(),
+	}
+
+	data := "# gpu        pid  type    sm   mem   enc   dec    fb   command\n" +
+		"# Idx          #   C/G     %     %     %     %    MB   name\n" +
+		"    0       7372     C     2     0     2     -   136   ffmpeg\n" +
+		"\n" +
+		"    0       1234     C\n" +
+		"   \n" +
+		"    0      12176     C     5     2     3     7   782   ffmpeg\n\n"
+
+	require.NotPanics(t, func() {
+		n, err := wr.Write([]byte(data))
+		require.NoError(t, err)
+		require.Equal(t, len(data), n)
+	})
+
+	close(wr.ch)
+
+	pids := []int32{}
+	for p := range wr.ch {
+		pids = append(pids, p.PID)
+	}
+
+	require.Equal(t, []int32{7372, 12176}, pids)
+}
