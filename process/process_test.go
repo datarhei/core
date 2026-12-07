@@ -1058,3 +1058,54 @@ func TestProcessStatusWhileStarting(t *testing.T) {
 
 	require.NoError(t, p.Stop(true, ""))
 }
+
+func TestProcessNoRestartAfterStopWhileStartFails(t *testing.T) {
+	t.Parallel()
+
+	failing := atomic.Bool{}
+
+	p, err := New(Config{
+		Binary:         "sleep",
+		Args:           []string{"10"},
+		Reconnect:      true,
+		ReconnectDelay: 100 * time.Millisecond,
+		OnBeforeStart: func(a []string) ([]string, error) {
+			// The first restart takes a while and fails, the later ones succeed
+			if failing.CompareAndSwap(true, false) {
+				time.Sleep(time.Second)
+				return nil, fmt.Errorf("start failed")
+			}
+
+			return a, nil
+		},
+		Resources: newResources(),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, p.Start())
+
+	require.Eventually(t, func() bool {
+		return p.Status().State == "running"
+	}, 10*time.Second, 50*time.Millisecond)
+
+	// The process exits, its restart fails after a while, and it's stopped meanwhile
+	failing.Store(true)
+	require.NoError(t, syscall.Kill(int(p.Status().PID), syscall.SIGKILL))
+
+	require.Eventually(t, func() bool {
+		return p.Status().State == "starting"
+	}, 10*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, p.Stop(true, "stopped while starting"))
+
+	// The stopped process doesn't start again
+	starting := p.Status().States.Starting
+
+	time.Sleep(2 * time.Second)
+
+	status := p.Status()
+	require.Equal(t, "stop", status.Order)
+	require.Equal(t, "failed", status.State)
+	require.Equal(t, starting, status.States.Starting)
+	require.Equal(t, time.Duration(-1), status.Reconnect)
+}

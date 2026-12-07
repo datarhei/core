@@ -674,6 +674,11 @@ func (p *process) start() error {
 		return nil
 	}
 
+	// Bail out if the process has been ordered to stop, e.g. while a restart was scheduled
+	if p.getOrder() != "start" {
+		return nil
+	}
+
 	p.logger.Info().Log("Starting")
 	p.debuglogger.WithFields(log.Fields{
 		"state": p.getStateString(),
@@ -698,7 +703,7 @@ func (p *process) start() error {
 			p.parser.Parse([]byte(err.Error()))
 			p.logger.WithError(err).Error().Log("Starting failed")
 
-			p.reconnect(p.delay(stateFailed))
+			p.reconnectAfterFailure()
 
 			return err
 		}
@@ -719,7 +724,7 @@ func (p *process) start() error {
 		p.parser.Parse([]byte(err.Error()))
 		p.logger.WithError(err).Error().Log("Command failed")
 
-		p.reconnect(p.delay(stateFailed))
+		p.reconnectAfterFailure()
 
 		return err
 	}
@@ -729,7 +734,7 @@ func (p *process) start() error {
 
 		p.parser.Parse([]byte(err.Error()))
 		p.logger.WithError(err).Error().Log("Command failed")
-		p.reconnect(p.delay(stateFailed))
+		p.reconnectAfterFailure()
 
 		p.callbacks.lock.Lock()
 		if p.callbacks.onExit != nil {
@@ -951,6 +956,16 @@ func (p *process) reconnect(delay time.Duration) {
 	p.reconn.timer = time.AfterFunc(delay, func() {
 		p.start()
 	})
+}
+
+// reconnectAfterFailure will setup a timer to restart the process after a failed start,
+// if the process is still ordered to start. It may have been stopped while it started.
+func (p *process) reconnectAfterFailure() {
+	if p.getOrder() != "start" {
+		return
+	}
+
+	p.reconnect(p.delay(stateFailed))
 }
 
 // unreconnect will stop the restart timer
