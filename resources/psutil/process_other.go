@@ -3,7 +3,11 @@
 
 package psutil
 
-import psprocess "github.com/shirou/gopsutil/v3/process"
+import (
+	"time"
+
+	psprocess "github.com/shirou/gopsutil/v3/process"
+)
 
 func cpuTimes(pid int32) (*cpuTimesStat, error) {
 	proc, err := psprocess.NewProcess(pid)
@@ -16,7 +20,10 @@ func cpuTimes(pid int32) (*cpuTimesStat, error) {
 		return nil, err
 	}
 
+	readTime := time.Now()
+
 	s := &cpuTimesStat{
+		time:   readTime,
 		total:  cpuTotal(times),
 		system: times.System,
 		user:   times.User,

@@ -83,11 +83,12 @@ type GPUInfo struct {
 }
 
 type cpuTimesStat struct {
-	total  float64 // seconds
-	system float64 // seconds
-	user   float64 // seconds
-	idle   float64 // seconds
-	other  float64 // seconds
+	time   time.Time // time of the reading
+	total  float64   // seconds
+	system float64   // seconds
+	user   float64   // seconds
+	idle   float64   // seconds
+	other  float64   // seconds
 }
 
 type Util interface {
@@ -139,6 +140,9 @@ type util struct {
 	gpu psutilgpu.GPU
 
 	procfs Procfs
+
+	// readCPUTimes reads the CPU times of the system. It can be replaced for testing.
+	readCPUTimes func() (*cpuTimesStat, error)
 }
 
 // New returns a new util, it will be started automatically
@@ -150,6 +154,8 @@ func New(root string, gpu psutilgpu.GPU) (Util, error) {
 	u := &util{
 		root: os.DirFS(root),
 	}
+
+	u.readCPUTimes = u.cpuTimes
 
 	u.cgroupType = u.detectCgroupVersion()
 	if u.cgroupType != 0 {
@@ -293,28 +299,38 @@ func (u *util) tickCPU(ctx context.Context, interval time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
-		case t := <-ticker.C:
-			stat := u.collectCPU()
-
-			u.lock.Lock()
-			u.statPrevious, u.statCurrent = u.statCurrent, stat
-			u.statPreviousTime, u.statCurrentTime = u.statCurrentTime, t
-			u.nTicks++
-			u.lock.Unlock()
+		case <-ticker.C:
+			u.updateCPU(interval / 2)
 		}
 	}
 }
 
-func (u *util) collectCPU() cpuTimesStat {
-	stat, err := u.cpuTimes()
-	if err != nil {
-		return cpuTimesStat{
-			total: float64(time.Now().Unix()),
-			idle:  float64(time.Now().Unix()),
-		}
+// updateCPU reads the CPU times of the system. The time of the reading is taken when the CPU
+// times are read, and not from the ticker: if the reading is late, the time of the ticker
+// would be too early, and the CPU time of a longer period would be attributed to a shorter one.
+// A failed reading is skipped, such that the previous readings stay valid. A reading that would
+// follow the previous one by less than minDistance is skipped as well: after a late reading, the
+// ticker delivers the next tick immediately, and the CPU usage over such a short period is not
+// accurate.
+func (u *util) updateCPU(minDistance time.Duration) {
+	u.lock.RLock()
+	previous := u.statCurrentTime
+	u.lock.RUnlock()
+
+	if !previous.IsZero() && time.Since(previous) < minDistance {
+		return
 	}
 
-	return *stat
+	stat, err := u.readCPUTimes()
+	if err != nil {
+		return
+	}
+
+	u.lock.Lock()
+	u.statPrevious, u.statCurrent = u.statCurrent, *stat
+	u.statPreviousTime, u.statCurrentTime = u.statCurrentTime, stat.time
+	u.nTicks++
+	u.lock.Unlock()
 }
 
 func (u *util) tickMemory(ctx context.Context, interval time.Duration) {
@@ -371,11 +387,15 @@ func (u *util) cpuTimes() (*cpuTimesStat, error) {
 		return nil, err
 	}
 
+	readTime := time.Now()
+
 	if len(times) == 0 {
 		return nil, errors.New("cpu.Times() returned an empty slice")
 	}
 
-	s := &cpuTimesStat{}
+	s := &cpuTimesStat{
+		time: readTime,
+	}
 
 	for _, t := range times {
 		s.total += cpuTotal(&t)
@@ -392,20 +412,30 @@ func (u *util) cpuTimes() (*cpuTimesStat, error) {
 	return s, nil
 }
 
+// cpuWaitTimeout is the maximum time CPU waits for the first two readings of the CPU times
+var cpuWaitTimeout = 3 * time.Second
+
 func (u *util) CPU() (*CPUInfo, error) {
 	var total float64
+
+	// Wait for the first two readings. Failed readings are skipped, such that there might never
+	// be enough readings.
+	deadline := time.Now().Add(cpuWaitTimeout)
 
 	for {
 		u.lock.RLock()
 		nTicks := u.nTicks
 		u.lock.RUnlock()
 
-		if nTicks < 2 {
-			time.Sleep(100 * time.Millisecond)
-			continue
+		if nTicks >= 2 {
+			break
 		}
 
-		break
+		if time.Now().After(deadline) {
+			return nil, errors.New("no readings of the CPU times available")
+		}
+
+		time.Sleep(100 * time.Millisecond)
 	}
 
 	u.lock.RLock()
@@ -450,6 +480,8 @@ func (u *util) cgroupCPUTimes(version int) (*cpuTimesStat, error) {
 			return nil, err
 		}
 
+		info.time = time.Now()
+
 		usage, err := strconv.ParseFloat(lines[0], 64) // nanoseconds
 		if err != nil {
 			return nil, err
@@ -461,6 +493,8 @@ func (u *util) cgroupCPUTimes(version int) (*cpuTimesStat, error) {
 		if err != nil {
 			return nil, err
 		}
+
+		info.time = time.Now()
 
 		var usage float64
 

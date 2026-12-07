@@ -39,6 +39,10 @@ type process struct {
 	children  bool
 	procfs    Procfs
 
+	// readCPUTimes reads the CPU times of the process with the given pid. It can be replaced
+	// for testing.
+	readCPUTimes func(pid int32) (*cpuTimesStat, error)
+
 	stopTicker context.CancelFunc
 
 	lock             sync.RWMutex
@@ -61,6 +65,8 @@ func (u *util) Process(pid int32, children bool) (Process, error) {
 		gpu:       u.gpu,
 		children:  children,
 		procfs:    u.procfs,
+
+		readCPUTimes: cpuTimes,
 	}
 
 	proc, err := psprocess.NewProcess(pid)
@@ -86,25 +92,44 @@ func (p *process) tickCPU(ctx context.Context, interval time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
-		case t := <-ticker.C:
-			stat := p.collectCPU()
-
-			p.lock.Lock()
-			p.statPrevious, p.statCurrent = p.statCurrent, stat
-			p.statPreviousTime, p.statCurrentTime = p.statCurrentTime, t
-			p.nTicks++
-			p.lock.Unlock()
+		case <-ticker.C:
+			p.updateCPU(interval / 2)
 		}
 	}
 }
 
-func (p *process) collectCPU() cpuTimesStat {
-	stat, err := cpuTimes(p.pid)
+// updateCPU reads the CPU times of the process. The time of the reading is taken when the CPU
+// times are read, and not from the ticker: if the reading is late, the time of the ticker
+// would be too early, and the CPU time of a longer period would be attributed to a shorter one.
+// A failed reading is skipped, such that the previous readings stay valid. A reading that would
+// follow the previous one by less than minDistance is skipped as well: after a late reading, the
+// ticker delivers the next tick immediately, and the CPU usage over such a short period is not
+// accurate.
+func (p *process) updateCPU(minDistance time.Duration) {
+	p.lock.RLock()
+	previous := p.statCurrentTime
+	p.lock.RUnlock()
+
+	if !previous.IsZero() && time.Since(previous) < minDistance {
+		return
+	}
+
+	stat, err := p.collectCPU()
 	if err != nil {
-		return cpuTimesStat{
-			total: float64(time.Now().Unix()),
-			idle:  float64(time.Now().Unix()),
-		}
+		return
+	}
+
+	p.lock.Lock()
+	p.statPrevious, p.statCurrent = p.statCurrent, stat
+	p.statPreviousTime, p.statCurrentTime = p.statCurrentTime, stat.time
+	p.nTicks++
+	p.lock.Unlock()
+}
+
+func (p *process) collectCPU() (cpuTimesStat, error) {
+	stat, err := p.readCPUTimes(p.pid)
+	if err != nil {
+		return cpuTimesStat{}, err
 	}
 
 	if p.children {
@@ -117,7 +142,7 @@ func (p *process) collectCPU() cpuTimesStat {
 		stat.other += cstat.other
 	}
 
-	return *stat
+	return *stat, nil
 }
 
 func (p *process) collectCPUFromChildren(proc *psprocess.Process) *cpuTimesStat {
@@ -126,7 +151,7 @@ func (p *process) collectCPUFromChildren(proc *psprocess.Process) *cpuTimesStat 
 	children := p.procfs.AllChildren(proc.Pid)
 
 	for _, pid := range children {
-		cstat, err := cpuTimes(pid)
+		cstat, err := p.readCPUTimes(pid)
 		if err != nil {
 			continue
 		}

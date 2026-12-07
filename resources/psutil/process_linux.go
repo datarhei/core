@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tklauser/go-sysconf"
 )
@@ -39,6 +40,9 @@ func cpuTimes(pid int32) (*cpuTimesStat, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	readTime := time.Now()
+
 	// Indexing from one, as described in `man proc` about the file /proc/[pid]/stat
 	fields := splitProcStat(contents)
 
@@ -70,6 +74,7 @@ func cpuTimes(pid int32) (*cpuTimesStat, error) {
 	iowaitTime := iotime / float64(clockTicks)
 
 	s := &cpuTimesStat{
+		time:   readTime,
 		total:  userTime + systemTime + iowaitTime,
 		system: systemTime,
 		user:   userTime,
