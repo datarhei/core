@@ -21,15 +21,15 @@ const (
 
 type BufferPool struct {
 	calls       [steps]uint64
-	calibrating uint64
+	calibrating atomic.Uint64
 
-	defaultSize uint64
-	maxSize     uint64
+	defaultSize atomic.Uint64
+	maxSize     atomic.Uint64
 
-	alloc   uint64
-	reuse   uint64
-	recycle uint64
-	dump    uint64
+	alloc   atomic.Uint64
+	reuse   atomic.Uint64
+	recycle atomic.Uint64
+	dump    atomic.Uint64
 
 	pool sync.Pool
 }
@@ -54,12 +54,12 @@ func NewBufferPool() *BufferPool {
 
 func (p *BufferPool) Stats() PoolStats {
 	s := PoolStats{
-		Alloc:       atomic.LoadUint64(&p.alloc),
-		Reuse:       atomic.LoadUint64(&p.reuse),
-		Recycle:     atomic.LoadUint64(&p.recycle),
-		Dump:        atomic.LoadUint64(&p.dump),
-		DefaultSize: atomic.LoadUint64(&p.defaultSize),
-		MaxSize:     atomic.LoadUint64(&p.maxSize),
+		Alloc:       p.alloc.Load(),
+		Reuse:       p.reuse.Load(),
+		Recycle:     p.recycle.Load(),
+		Dump:        p.dump.Load(),
+		DefaultSize: p.defaultSize.Load(),
+		MaxSize:     p.maxSize.Load(),
 	}
 
 	return s
@@ -68,14 +68,14 @@ func (p *BufferPool) Stats() PoolStats {
 func (p *BufferPool) Get() *Buffer {
 	v := p.pool.Get()
 	if v != nil {
-		atomic.AddUint64(&p.reuse, 1)
+		p.reuse.Add(1)
 		return v.(*Buffer)
 	}
 
-	atomic.AddUint64(&p.alloc, 1)
+	p.alloc.Add(1)
 
 	return &Buffer{
-		data: make([]byte, 0, atomic.LoadUint64(&p.defaultSize)),
+		data: make([]byte, 0, p.defaultSize.Load()),
 	}
 }
 
@@ -86,25 +86,25 @@ func (p *BufferPool) Put(buf *Buffer) {
 		p.calibrate()
 	}
 
-	maxSize := int(atomic.LoadUint64(&p.maxSize))
+	maxSize := int(p.maxSize.Load())
 	if maxSize == 0 || cap(buf.data) <= maxSize {
 		buf.Reset()
 		p.pool.Put(buf)
 
-		atomic.AddUint64(&p.recycle, 1)
+		p.recycle.Add(1)
 	} else {
-		atomic.AddUint64(&p.dump, 1)
+		p.dump.Add(1)
 	}
 }
 
 func (p *BufferPool) calibrate() {
-	if !atomic.CompareAndSwapUint64(&p.calibrating, 0, 1) {
+	if !p.calibrating.CompareAndSwap(0, 1) {
 		return
 	}
 
 	a := make(callSizes, 0, steps)
 	var callsSum uint64
-	for i := uint64(0); i < steps; i++ {
+	for i := range uint64(steps) {
 		calls := atomic.SwapUint64(&p.calls[i], 0)
 		callsSum += calls
 		a = append(a, callSize{
@@ -119,7 +119,7 @@ func (p *BufferPool) calibrate() {
 
 	maxSum := uint64(float64(callsSum) * maxPercentile)
 	callsSum = 0
-	for i := 0; i < steps; i++ {
+	for i := range steps {
 		if callsSum > maxSum {
 			break
 		}
@@ -130,10 +130,10 @@ func (p *BufferPool) calibrate() {
 		}
 	}
 
-	atomic.StoreUint64(&p.defaultSize, defaultSize)
-	atomic.StoreUint64(&p.maxSize, maxSize)
+	p.defaultSize.Store(defaultSize)
+	p.maxSize.Store(maxSize)
 
-	atomic.StoreUint64(&p.calibrating, 0)
+	p.calibrating.Store(0)
 }
 
 type callSize struct {
