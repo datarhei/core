@@ -218,10 +218,6 @@ func (r *restream) Start() {
 
 		for _, fs := range r.fs.list {
 			fs.Start()
-
-			if fs.Type() == "disk" {
-				go r.filesystemObserver(ctx, fs, 10*time.Second)
-			}
 		}
 
 		r.stopOnce = sync.Once{}
@@ -265,38 +261,6 @@ func (r *restream) Stop() {
 
 		r.startOnce = sync.Once{}
 	})
-}
-
-func (r *restream) filesystemObserver(ctx context.Context, fs fs.Filesystem, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			size, limit := fs.Size()
-			isFull := false
-			if limit > 0 && size >= limit {
-				isFull = true
-			}
-
-			if isFull {
-				// Stop all tasks that write to this filesystem
-				r.tasks.Range(func(id app.ProcessID, t *task) bool {
-					if !t.UsesDisk() {
-						return true
-					}
-
-					t.logger.Warn().Log("Stopping because filesystem is full")
-					t.Stop("Filesystem is full")
-
-					return true
-				})
-			}
-		}
-	}
 }
 
 func (r *restream) resourceObserver(ctx context.Context, rsc resources.Resources, interval time.Duration) {
@@ -433,7 +397,7 @@ func (r *restream) load() error {
 			return true
 		}
 
-		t.usesDisk, err = validateConfig(config, r.fs.list, r.ffmpeg)
+		_, err = validateConfig(config, r.fs.list, r.ffmpeg)
 		if err != nil {
 			t.logger.Warn().WithError(err).Log("Ignoring")
 			return true
@@ -655,7 +619,7 @@ func (r *restream) createTask(config *app.Config) (*task, error) {
 			return nil, err
 		}
 
-		t.usesDisk, err = validateConfig(config, r.fs.list, r.ffmpeg)
+		_, err = validateConfig(config, r.fs.list, r.ffmpeg)
 		if err != nil {
 			return nil, err
 		}

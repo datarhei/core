@@ -28,7 +28,6 @@ type task struct {
 	parser    parse.Parser    // Parser for the OS process' output
 	playout   map[string]int  // Port mapping to access playout API
 	logger    log.Logger      // Logger
-	usesDisk  bool            // Whether this task uses the disk
 	hwdevice  *atomic.Int32   // Index of the GPU this task uses
 	metadata  map[string]any  // Metadata of the process
 
@@ -56,10 +55,6 @@ func NewTask(process *app.Process, logger log.Logger) *task {
 	}
 
 	return t
-}
-
-func (t *task) UsesDisk() bool {
-	return t.usesDisk
 }
 
 func (t *task) ID() app.ProcessID {

@@ -82,3 +82,40 @@ func TestValidateDefault(t *testing.T) {
 	require.Equal(t, 0, len(cfg.Overrides()))
 	require.Equal(t, false, cfg.HasErrors(), errors)
 }
+
+func TestValidateDiskSizeDeprecated(t *testing.T) {
+	fs, err := fs.NewMemFilesystem(fs.MemConfig{})
+	require.NoError(t, err)
+
+	_, _, err = fs.WriteFileReader("./mime.types", strings.NewReader("xxxxx"), -1)
+	require.NoError(t, err)
+
+	_, _, err = fs.WriteFileReader("/bin/ffmpeg", strings.NewReader("xxxxx"), -1)
+	require.NoError(t, err)
+
+	cfg := New(fs)
+	cfg.Storage.Disk.Size = 1024
+
+	cfg.Validate(true)
+
+	// The config is still valid, with a warning
+	warnings := []string{}
+	cfg.Messages(func(level string, v vars.Variable, message string) {
+		if level == "warn" && v.Name == "storage.disk.max_size_mbytes" {
+			warnings = append(warnings, message)
+		}
+	})
+
+	require.False(t, cfg.HasErrors())
+	require.Equal(t, []string{"is deprecated and has no effect"}, warnings)
+
+	// Without a size, there's no warning
+	cfg.Storage.Disk.Size = 0
+	cfg.Validate(true)
+
+	cfg.Messages(func(level string, v vars.Variable, message string) {
+		if level == "warn" {
+			require.NotEqual(t, "storage.disk.max_size_mbytes", v.Name, message)
+		}
+	})
+}
