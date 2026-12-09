@@ -161,11 +161,17 @@ func (w *PubSub) Subscribe() (<-chan Event, CancelFunc) {
 	}
 	w.subscriberLock.Unlock()
 
+	// The channel is only closed if it's still subscribed, because Close closes the channels of
+	// all subscribers, and unsubscribing may happen twice
 	unsubscribe := func() {
 		w.subscriberLock.Lock()
-		delete(w.subscriber, id)
-		w.subscriberLock.Unlock()
+		defer w.subscriberLock.Unlock()
 
+		if _, ok := w.subscriber[id]; !ok {
+			return
+		}
+
+		delete(w.subscriber, id)
 		close(l)
 	}
 

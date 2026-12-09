@@ -25,3 +25,25 @@ func TestPubSubCloseWhileBroadcasting(t *testing.T) {
 	// A panic in a broadcasting goroutine would end the test binary
 	time.Sleep(200 * time.Millisecond)
 }
+
+// TestPubSubUnsubscribe unsubscribes twice, and after the PubSub has been closed.
+func TestPubSubUnsubscribe(t *testing.T) {
+	w := NewPubSub()
+
+	ch, unsubscribe := w.Subscribe()
+	unsubscribe()
+	unsubscribe()
+
+	if _, ok := <-ch; ok {
+		t.Fatal("the channel of the subscriber is still open")
+	}
+
+	ch, unsubscribe = w.Subscribe()
+	w.Close()
+
+	if _, ok := <-ch; ok {
+		t.Fatal("the channel of the subscriber is still open after closing")
+	}
+
+	unsubscribe()
+}
