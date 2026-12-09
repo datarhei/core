@@ -134,9 +134,16 @@ type diskFilesystem struct {
 	root string
 	cwd  string
 
-	// Current size of the filesystem in bytes
+	// The usage of the filesystem, from the last walk and adjusted by the writes and
+	// removes through this filesystem since then
+	walkLock      sync.Mutex // Only one walk at a time
+	usageLock     sync.Mutex // For the fields below
 	currentSize   int64
+	currentFiles  int64
 	lastSizeCheck time.Time
+	walking       bool
+	walks         uint64 // Number of started walks
+	invalidations uint64 // Number of invalidations
 
 	// Logger from the config
 	logger log.Logger
@@ -246,26 +253,109 @@ func (fs *diskFilesystem) SetMetadata(key, data string) {
 	fs.metadata[key] = data
 }
 
+// diskUsageInterval is how long the usage from a walk is used before the filesystem
+// is walked again
+const diskUsageInterval = 10 * time.Second
+
 func (fs *diskFilesystem) Size() (int64, int64) {
-	// This is to cache the size for some time in order not to
-	// stress the underlying filesystem too much.
-	if time.Since(fs.lastSizeCheck) >= 10*time.Second {
-		var size int64 = 0
+	size, _ := fs.usage()
 
-		fs.walk(fs.root, func(path string, info os.FileInfo) {
-			if info.IsDir() {
-				return
-			}
+	return size, -1
+}
 
-			size += info.Size()
-		})
+// usage returns the size and the number of files of the filesystem. In order not to stress
+// the underlying filesystem, it's walked at most every diskUsageInterval. Callers that arrive
+// during a walk wait for its result. Files that are written to the disk directly (e.g. by
+// ffmpeg) show up after the next walk.
+func (fs *diskFilesystem) usage() (int64, int64) {
+	fs.walkLock.Lock()
+	defer fs.walkLock.Unlock()
 
-		fs.currentSize = size
-
-		fs.lastSizeCheck = time.Now()
+	fs.usageLock.Lock()
+	if !fs.lastSizeCheck.IsZero() && time.Since(fs.lastSizeCheck) < diskUsageInterval {
+		defer fs.usageLock.Unlock()
+		return fs.currentSize, fs.currentFiles
 	}
 
-	return fs.currentSize, -1
+	fs.walking = true
+	fs.walks++
+	invalidations := fs.invalidations
+	fs.usageLock.Unlock()
+
+	var size int64 = 0
+	var files int64 = 0
+
+	fs.walk(fs.root, func(path string, info os.FileInfo) {
+		if info.IsDir() {
+			return
+		}
+
+		size += info.Size()
+		files++
+	})
+
+	fs.usageLock.Lock()
+	defer fs.usageLock.Unlock()
+
+	fs.walking = false
+	fs.currentSize = size
+	fs.currentFiles = files
+
+	// An invalidation during the walk might not be reflected by the walk
+	if fs.invalidations == invalidations {
+		fs.lastSizeCheck = time.Now()
+	} else {
+		fs.lastSizeCheck = time.Time{}
+	}
+
+	return fs.currentSize, fs.currentFiles
+}
+
+// usageToken is taken by a write or remove before it changes anything, and later passed to
+// adjustUsage.
+type usageToken struct {
+	walks   uint64
+	walking bool
+}
+
+func (fs *diskFilesystem) usageToken() usageToken {
+	fs.usageLock.Lock()
+	defer fs.usageLock.Unlock()
+
+	return usageToken{
+		walks:   fs.walks,
+		walking: fs.walking,
+	}
+}
+
+// adjustUsage adjusts the usage from the last walk by a write or remove through this
+// filesystem, such that it stays exact until the next walk. If a walk was running or has
+// been started since the token was taken, the walk might already reflect the change, and
+// the adjustment is dropped. The usage is then off until the next walk at most.
+func (fs *diskFilesystem) adjustUsage(token usageToken, size, files int64) {
+	fs.usageLock.Lock()
+	defer fs.usageLock.Unlock()
+
+	if fs.lastSizeCheck.IsZero() {
+		return
+	}
+
+	if token.walking || fs.walking || token.walks != fs.walks {
+		return
+	}
+
+	fs.currentSize = max(fs.currentSize+size, 0)
+	fs.currentFiles = max(fs.currentFiles+files, 0)
+}
+
+// invalidateUsage makes the next call of usage walk the filesystem, for changes whose effect
+// on the usage isn't known.
+func (fs *diskFilesystem) invalidateUsage() {
+	fs.usageLock.Lock()
+	defer fs.usageLock.Unlock()
+
+	fs.lastSizeCheck = time.Time{}
+	fs.invalidations++
 }
 
 func (fs *diskFilesystem) Purge(size int64) int64 {
@@ -273,17 +363,9 @@ func (fs *diskFilesystem) Purge(size int64) int64 {
 }
 
 func (fs *diskFilesystem) Files() int64 {
-	var nfiles int64 = 0
+	_, files := fs.usage()
 
-	fs.walk(fs.root, func(path string, info os.FileInfo) {
-		if info.IsDir() {
-			return
-		}
-
-		nfiles++
-	})
-
-	return nfiles
+	return files
 }
 
 func (fs *diskFilesystem) Symlink(oldname, newname string) error {
@@ -303,7 +385,13 @@ func (fs *diskFilesystem) Symlink(oldname, newname string) error {
 		return fmt.Errorf("can't symlink directories")
 	}
 
-	return os.Symlink(oldname, newname)
+	if err := os.Symlink(oldname, newname); err != nil {
+		return err
+	}
+
+	fs.invalidateUsage()
+
+	return nil
 }
 
 func (fs *diskFilesystem) Open(path string) File {
@@ -339,6 +427,7 @@ func (fs *diskFilesystem) ReadFile(path string) ([]byte, error) {
 
 func (fs *diskFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int) (int64, bool, error) {
 	path = fs.cleanPath(path)
+	token := fs.usageToken()
 
 	replace := true
 
@@ -349,6 +438,11 @@ func (fs *diskFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int
 
 	var f *os.File
 	var err error
+
+	var oldSize int64 = 0
+	if info, err := os.Lstat(path); err == nil {
+		oldSize = info.Size()
+	}
 
 	f, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {
@@ -364,10 +458,15 @@ func (fs *diskFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int
 
 	size, err := f.ReadFrom(r)
 	if err != nil {
+		fs.invalidateUsage()
 		return -1, false, fmt.Errorf("reading data failed: %w", err)
 	}
 
-	fs.lastSizeCheck = time.Time{}
+	if replace {
+		fs.adjustUsage(token, size-oldSize, 0)
+	} else {
+		fs.adjustUsage(token, size, 1)
+	}
 
 	if replace {
 		fs.publish("update", path)
@@ -402,17 +501,25 @@ func (fs *diskFilesystem) WriteFileSafe(path string, data []byte) (int64, bool, 
 		return -1, false, err
 	}
 
+	token := fs.usageToken()
 	replace := false
-	if _, err := os.Stat(path); err == nil {
+	var oldSize int64 = 0
+	if info, err := os.Lstat(path); err == nil {
 		replace = true
+		oldSize = info.Size()
 	}
 
 	// Move without events, because the temporary file is not part of this filesystem
 	if err := fs.move(tmpfile.Name(), path); err != nil {
+		fs.invalidateUsage()
 		return -1, false, err
 	}
 
-	fs.lastSizeCheck = time.Time{}
+	if replace {
+		fs.adjustUsage(token, int64(size)-oldSize, 0)
+	} else {
+		fs.adjustUsage(token, int64(size), 1)
+	}
 
 	if replace {
 		fs.publish("update", path)
@@ -431,6 +538,12 @@ func (fs *diskFilesystem) AppendFileReader(path string, r io.Reader, sizeHint in
 		return -1, fmt.Errorf("creating file failed: %w", err)
 	}
 
+	token := fs.usageToken()
+	created := true
+	if _, err := os.Lstat(path); err == nil {
+		created = false
+	}
+
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
 	if err != nil {
 		return -1, err
@@ -440,10 +553,15 @@ func (fs *diskFilesystem) AppendFileReader(path string, r io.Reader, sizeHint in
 
 	size, err := f.ReadFrom(r)
 	if err != nil {
+		fs.invalidateUsage()
 		return -1, fmt.Errorf("reading data failed: %w", err)
 	}
 
-	fs.lastSizeCheck = time.Time{}
+	if created {
+		fs.adjustUsage(token, size, 1)
+	} else {
+		fs.adjustUsage(token, size, 0)
+	}
 
 	fs.publish("update", path)
 
@@ -462,7 +580,12 @@ func (fs *diskFilesystem) rename(src, dst string) error {
 		return nil
 	}
 
-	if err := fs.move(src, dst); err != nil {
+	err := fs.move(src, dst)
+
+	// The destination might have been replaced
+	fs.invalidateUsage()
+
+	if err != nil {
 		return err
 	}
 
@@ -507,7 +630,12 @@ func (fs *diskFilesystem) Copy(src, dst string) error {
 }
 
 func (fs *diskFilesystem) copy(src, dst string) error {
-	if err := fs.copyFile(src, dst); err != nil {
+	err := fs.copyFile(src, dst)
+
+	// The destination might have been replaced
+	fs.invalidateUsage()
+
+	if err != nil {
 		return err
 	}
 
@@ -544,8 +672,6 @@ func (fs *diskFilesystem) copyFile(src, dst string) error {
 	}
 
 	source.Close()
-
-	fs.lastSizeCheck = time.Time{}
 
 	return nil
 }
@@ -585,6 +711,7 @@ func (fs *diskFilesystem) Stat(path string) (FileInfo, error) {
 
 func (fs *diskFilesystem) Remove(path string) int64 {
 	path = fs.cleanPath(path)
+	token := fs.usageToken()
 
 	finfo, err := os.Stat(path)
 	if err != nil {
@@ -593,11 +720,21 @@ func (fs *diskFilesystem) Remove(path string) int64 {
 
 	size := finfo.Size()
 
+	islink := false
+	if linfo, err := os.Lstat(path); err == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		islink = true
+	}
+
 	if err := os.Remove(path); err != nil {
 		return -1
 	}
 
-	fs.lastSizeCheck = time.Time{}
+	if islink {
+		// The size is the one of the target, not of the link
+		fs.invalidateUsage()
+	} else {
+		fs.adjustUsage(token, -size, -1)
+	}
 
 	fs.publish("remove", path)
 
@@ -606,6 +743,7 @@ func (fs *diskFilesystem) Remove(path string) int64 {
 
 func (fs *diskFilesystem) RemoveList(path string, options ListOptions) ([]string, int64) {
 	path = fs.cleanPath(path)
+	token := fs.usageToken()
 
 	var size int64 = 0
 	files := []string{}
@@ -670,6 +808,8 @@ func (fs *diskFilesystem) RemoveList(path string, options ListOptions) ([]string
 			fs.publish("remove", path)
 		}
 	})
+
+	fs.adjustUsage(token, -size, -int64(len(files)))
 
 	return files, size
 }
