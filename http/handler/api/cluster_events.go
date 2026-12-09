@@ -261,7 +261,11 @@ func (h *ClusterHandler) ProcessEvents(c echo.Context) error {
 		return goslices.ContainsFunc(filter, event.Filter)
 	}
 
-	//event := api.ProcessEvent{}
+	// The response starts right away, not only with the first keepalive
+	writer.Write([]byte("{\"type\":\"keepalive\"}\n"))
+	if err := writer.Flush(); err != nil {
+		return err
+	}
 
 	for {
 		select {

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -79,8 +81,7 @@ func TestEventStreamsEndOnShutdown(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", s.accept)
 
-		// The stream has started when the handler sent the header. The cluster's process events
-		// send it with the first keepalive, after 5 seconds.
+		// The stream has started when the handler sent the header
 		res, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, res.StatusCode, name)
@@ -111,4 +112,38 @@ func TestEventStreamsEndOnShutdown(t *testing.T) {
 	// Closing again is fine
 	events.CloseStreams()
 	cluster.CloseStreams()
+}
+
+// TestClusterProcessEventsStart checks that the process events of the cluster start with a
+// keepalive right away, like the other event streams, instead of with the first keepalive after 5
+// seconds.
+func TestClusterProcessEventsStart(t *testing.T) {
+	cluster, err := NewCluster(newZoneCluster(t), newZoneIAM(t))
+	require.NoError(t, err)
+	defer cluster.CloseStreams()
+
+	router := echo.New()
+	router.Validator = validator.New()
+	router.POST("/cluster/events/process", cluster.ProcessEvents)
+
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/cluster/events/process", strings.NewReader("{}"))
+	require.NoError(t, err)
+
+	req.Header.Set("Content-Type", "application/json")
+
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer res.Body.Close()
+
+	require.Equal(t, http.StatusOK, res.StatusCode)
+
+	line, err := bufio.NewReader(res.Body).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "{\"type\":\"keepalive\"}\n", line)
 }
