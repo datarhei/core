@@ -177,7 +177,13 @@ func (w *PubSub) broadcast() {
 		select {
 		case <-w.ctx.Done():
 			return
-		case e := <-w.publisher:
+		case e, ok := <-w.publisher:
+			// The PubSub has been closed. The context is done as well, but select may choose
+			// this case first.
+			if !ok {
+				return
+			}
+
 			w.subscriberLock.Lock()
 			for _, c := range w.subscriber {
 				select {
