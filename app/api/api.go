@@ -1268,11 +1268,14 @@ func (a *api) start(ctx context.Context) error {
 	metrics.Register(monitor.NewGPUCollector(a.resources))
 	metrics.Register(monitor.NewNetCollector(a.resources))
 	metrics.Register(monitor.NewDiskCollector(a.diskfs.Metadata("base"), a.resources))
-	metrics.Register(monitor.NewFilesystemCollector("diskfs", a.diskfs))
-	metrics.Register(monitor.NewFilesystemCollector("memfs", a.memfs))
-	for name, fs := range a.s3fs {
-		metrics.Register(monitor.NewFilesystemCollector(name, fs))
+	metricFilesystems := map[string]fs.Filesystem{
+		"diskfs": a.diskfs,
+		"memfs":  a.memfs,
 	}
+	for name, fs := range a.s3fs {
+		metricFilesystems[name] = fs
+	}
+	metrics.Register(monitor.NewFilesystemCollector(metricFilesystems))
 	metrics.Register(monitor.NewSelfCollector())
 	metrics.Register(monitor.NewRestreamCollector(a.restream))
 	metrics.Register(monitor.NewFFmpegCollector(a.ffmpeg))
