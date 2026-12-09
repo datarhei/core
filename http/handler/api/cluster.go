@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/datarhei/core/v16/cluster"
@@ -24,6 +25,9 @@ type ClusterHandler struct {
 	cluster cluster.Cluster
 	proxy   *node.Manager
 	iam     iam.IAM
+
+	closed    chan struct{} // Closed when the event streams end
+	closeOnce sync.Once
 }
 
 // NewCluster return a new ClusterHandler type. You have to provide a cluster.
@@ -32,6 +36,7 @@ func NewCluster(cluster cluster.Cluster, iam iam.IAM) (*ClusterHandler, error) {
 		cluster: cluster,
 		proxy:   cluster.Manager(),
 		iam:     iam,
+		closed:  make(chan struct{}),
 	}
 
 	if h.cluster == nil {
@@ -325,5 +330,14 @@ func (h *ClusterHandler) Deployments(c echo.Context) error {
 
 	return c.JSON(http.StatusOK, api.ClusterDeployments{
 		Process: marshal(deployments.Process),
+	})
+}
+
+// CloseStreams ends all event streams, e.g. when the server shuts down, such that the shutdown
+// doesn't wait for them, and the clients reconnect to the next server. Later streams end right
+// away.
+func (h *ClusterHandler) CloseStreams() {
+	h.closeOnce.Do(func() {
+		close(h.closed)
 	})
 }

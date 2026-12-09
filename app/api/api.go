@@ -1614,6 +1614,10 @@ func (a *api) start(ctx context.Context) error {
 		ErrorLog:          golog.New(a.log.logger.main.Debug(), "", 0),
 	}
 
+	// The event streams end when the server shuts down, such that the shutdown doesn't wait for
+	// them, and the clients reconnect to the next server, e.g. after a reload
+	a.mainserver.RegisterOnShutdown(mainserverhandler.CloseStreams)
+
 	if cfg.TLS.Enable {
 		a.mainserver.Addr = cfg.TLS.Address
 		a.log.logger.main = a.log.logger.main.WithField("address", cfg.TLS.Address)
@@ -1642,6 +1646,8 @@ func (a *api) start(ctx context.Context) error {
 			MaxHeaderBytes:    1 << 20,
 			ErrorLog:          golog.New(a.log.logger.sidecar.Debug(), "", 0),
 		}
+
+		a.sidecarserver.RegisterOnShutdown(sidecarserverhandler.CloseStreams)
 
 		if cfg.TLS.Auto {
 			a.mainserver.TLSConfig = autocertManager.TLSConfig()

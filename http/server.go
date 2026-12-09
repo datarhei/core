@@ -538,6 +538,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
 }
 
+func (s *server) CloseStreams() {
+	s.v3handler.events.CloseStreams()
+
+	if s.v3handler.cluster != nil {
+		s.v3handler.cluster.CloseStreams()
+	}
+}
+
 func (s *server) HTTPStatus() map[string]uint64 {
 	status := map[string]uint64{}
 

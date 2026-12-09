@@ -24,13 +24,26 @@ type EventsHandler struct {
 	media   map[string]event.MediaSource
 	process event.EventSource
 	lock    sync.Mutex
+
+	closed    chan struct{} // Closed when the streams end
+	closeOnce sync.Once
 }
 
 // NewEvents returns a new EventsHandler type
 func NewEvents() *EventsHandler {
 	return &EventsHandler{
-		media: map[string]event.MediaSource{},
+		closed: make(chan struct{}),
+		media:  map[string]event.MediaSource{},
 	}
+}
+
+// CloseStreams ends all event streams, e.g. when the server shuts down, such that the shutdown
+// doesn't wait for them, and the clients reconnect to the next server. Later streams end right
+// away.
+func (h *EventsHandler) CloseStreams() {
+	h.closeOnce.Do(func() {
+		close(h.closed)
+	})
 }
 
 func (h *EventsHandler) AddMediaSource(name string, source event.MediaSource) {
@@ -156,6 +169,9 @@ func (h *EventsHandler) LogEvents(c echo.Context) error {
 			select {
 			case <-reqctx.Done():
 				return nil
+			case <-h.closed:
+				// The server shuts down, the client reconnects to the next one
+				return nil
 			case <-ticker.C:
 				writer.Write([]byte(":keepalive\n\n"))
 				if err := writer.Flush(); err != nil {
@@ -192,6 +208,9 @@ func (h *EventsHandler) LogEvents(c echo.Context) error {
 		for {
 			select {
 			case <-reqctx.Done():
+				return nil
+			case <-h.closed:
+				// The server shuts down, the client reconnects to the next one
 				return nil
 			case <-ticker.C:
 				writer.Write([]byte("{\"event\": \"keepalive\"}\n"))
@@ -329,6 +348,9 @@ func (h *EventsHandler) MediaEvents(c echo.Context) error {
 		select {
 		case <-reqctx.Done():
 			return nil
+		case <-h.closed:
+			// The server shuts down, the client reconnects to the next one
+			return nil
 		case <-keepaliveTicker.C:
 			_, err := res.Write([]byte("{\"action\":\"keepalive\"}\n"))
 			if err != nil {
@@ -440,6 +462,9 @@ func (h *EventsHandler) ProcessEvents(c echo.Context) error {
 	for {
 		select {
 		case <-reqctx.Done():
+			return nil
+		case <-h.closed:
+			// The server shuts down, the client reconnects to the next one
 			return nil
 		case <-keepaliveTicker.C:
 			writer.Write([]byte("{\"type\":\"keepalive\"}\n"))

@@ -105,6 +105,9 @@ func (h *ClusterHandler) LogEvents(c echo.Context) error {
 			select {
 			case <-reqctx.Done():
 				return nil
+			case <-h.closed:
+				// The server shuts down, the client reconnects to the next one
+				return nil
 			case <-ticker.C:
 				writer.Write([]byte(":keepalive\n\n"))
 				if err := writer.Flush(); err != nil {
@@ -141,6 +144,9 @@ func (h *ClusterHandler) LogEvents(c echo.Context) error {
 		for {
 			select {
 			case <-reqctx.Done():
+				return nil
+			case <-h.closed:
+				// The server shuts down, the client reconnects to the next one
 				return nil
 			case <-ticker.C:
 				writer.Write([]byte("{\"event\": \"keepalive\"}\n"))
@@ -260,6 +266,9 @@ func (h *ClusterHandler) ProcessEvents(c echo.Context) error {
 	for {
 		select {
 		case <-reqctx.Done():
+			return nil
+		case <-h.closed:
+			// The server shuts down, the client reconnects to the next one
 			return nil
 		case <-keepaliveTicker.C:
 			writer.Write([]byte("{\"type\":\"keepalive\"}\n"))
