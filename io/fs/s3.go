@@ -415,9 +415,7 @@ func (fs *s3Filesystem) Remove(path string) int64 {
 		return -1
 	}
 
-	err = fs.client.RemoveObject(ctx, fs.bucket, path, minio.RemoveObjectOptions{
-		GovernanceBypass: true,
-	})
+	err = fs.client.RemoveObject(ctx, fs.bucket, path, minio.RemoveObjectOptions{})
 	if err != nil {
 		fs.logger.WithError(err).WithField("key", stat.Key).Log("Failed to delete file")
 		return -1
