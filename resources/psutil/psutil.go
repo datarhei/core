@@ -143,6 +143,10 @@ type util struct {
 
 	// readCPUTimes reads the CPU times of the system. It can be replaced for testing.
 	readCPUTimes func() (*cpuTimesStat, error)
+
+	// cpuTimesUnavailable is whether the CPU times of the system can't be read on this platform,
+	// e.g. on macOS without cgo. The CPU usage is reported as 0 then.
+	cpuTimesUnavailable bool
 }
 
 // New returns a new util, it will be started automatically
@@ -156,6 +160,7 @@ func New(root string, gpu psutilgpu.GPU) (Util, error) {
 	}
 
 	u.readCPUTimes = u.cpuTimes
+	u.cpuTimesUnavailable = !cpuTimesAvailable
 
 	u.cgroupType = u.detectCgroupVersion()
 	if u.cgroupType != 0 {
@@ -189,7 +194,10 @@ func New(root string, gpu psutilgpu.GPU) (Util, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	u.stopTicker = cancel
 
-	go u.tickCPU(ctx, time.Second)
+	// Without CPU times, there's nothing to read
+	if !u.cpuTimesUnavailable {
+		go u.tickCPU(ctx, time.Second)
+	}
 	go u.tickMemory(ctx, time.Second)
 
 	procfs, _ := NewProcfs(ctx, 5*time.Second)
@@ -415,8 +423,24 @@ func (u *util) cpuTimes() (*cpuTimesStat, error) {
 // cpuWaitTimeout is the maximum time CPU waits for the first two readings of the CPU times
 var cpuWaitTimeout = 3 * time.Second
 
+// CPUTimesAvailable returns whether the CPU usage of the system can be determined on this
+// platform. If not, CPU reports it as 0.
+func (u *util) CPUTimesAvailable() bool {
+	return !u.cpuTimesUnavailable
+}
+
 func (u *util) CPU() (*CPUInfo, error) {
 	var total float64
+
+	// The CPU times can't be read on this platform: there won't be any readings to wait for
+	if u.cpuTimesUnavailable {
+		return &CPUInfo{
+			System: 0,
+			User:   0,
+			Idle:   100,
+			Other:  0,
+		}, nil
+	}
 
 	// Wait for the first two readings. Failed readings are skipped, such that there might never
 	// be enough readings.

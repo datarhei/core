@@ -1,13 +1,17 @@
 package resources
 
 import (
+	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/core/v16/internal/mock/psutil"
+	"github.com/datarhei/core/v16/log"
+	psutilpkg "github.com/datarhei/core/v16/resources/psutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -904,4 +908,84 @@ func TestInfo(t *testing.T) {
 			Error: nil,
 		},
 	}, info)
+}
+
+// failingPSUtil is a psutil whose readings of the CPU and memory usage can fail, and whose CPU
+// times may not be available.
+type failingPSUtil struct {
+	*psutil.MockPSUtil
+
+	fail        atomic.Bool
+	unavailable bool
+}
+
+func (u *failingPSUtil) CPU() (*psutilpkg.CPUInfo, error) {
+	if u.fail.Load() {
+		return nil, errors.New("no readings of the CPU times available")
+	}
+
+	return u.MockPSUtil.CPU()
+}
+
+func (u *failingPSUtil) Memory() (*psutilpkg.MemoryInfo, error) {
+	if u.fail.Load() {
+		return nil, errors.New("no memory")
+	}
+
+	return u.MockPSUtil.Memory()
+}
+
+func (u *failingPSUtil) CPUTimesAvailable() bool {
+	return !u.unavailable
+}
+
+// Info doesn't crash if the usage can't be determined, it has the errors instead.
+func TestInfoWithFailedReadings(t *testing.T) {
+	util := &failingPSUtil{MockPSUtil: psutil.New(0)}
+
+	r, err := New(Config{
+		MaxCPU:    100,
+		MaxMemory: 100,
+		PSUtil:    util,
+	})
+	require.NoError(t, err)
+	defer r.Cancel()
+
+	util.fail.Store(true)
+
+	info := r.Info()
+
+	require.Error(t, info.CPU.Error)
+	require.Equal(t, float64(100), info.CPU.Idle)
+	require.Zero(t, info.CPU.User+info.CPU.System+info.CPU.Other)
+
+	require.Error(t, info.Mem.Error)
+	require.Zero(t, info.Mem.Total)
+}
+
+// If the CPU times aren't available on the platform, a warning is logged when the resources are
+// created.
+func TestCPUTimesUnavailable(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		buffer := log.NewBufferWriter(log.Lwarn, 10)
+
+		r, err := New(Config{
+			PSUtil: &failingPSUtil{MockPSUtil: psutil.New(0), unavailable: unavailable},
+			Logger: log.New("").WithOutput(buffer),
+		})
+		require.NoError(t, err)
+
+		warnings := []string{}
+		for _, e := range buffer.Events() {
+			warnings = append(warnings, e.Message)
+		}
+
+		if unavailable {
+			require.Contains(t, warnings, "The CPU usage of the system can't be determined on this platform, it's reported as 0% and the CPU limit isn't enforced")
+		} else {
+			require.Empty(t, warnings)
+		}
+
+		r.Cancel()
+	}
 }

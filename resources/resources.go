@@ -251,6 +251,10 @@ func New(config Config) (Resources, error) {
 
 	r.logger.Debug().Log("Created")
 
+	if u, ok := r.psutil.(interface{ CPUTimesAvailable() bool }); ok && !u.CPUTimesAvailable() {
+		r.logger.Warn().Log("%s", "The CPU usage of the system can't be determined on this platform, it's reported as 0% and the CPU limit isn't enforced")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancelObserver = cancel
 
@@ -585,6 +589,19 @@ func (r *resources) Info() Info {
 	gpustat, gpuerr := r.psutil.GPU()
 	selfcpu, _ := r.self.CPU()
 	selfmem, _ := r.self.Memory()
+
+	// A reading that failed has no values, the error is in the info
+	if cpustat == nil {
+		cpustat = &psutil.CPUInfo{Idle: 100}
+	}
+
+	if memstat == nil {
+		memstat = &psutil.MemoryInfo{}
+	}
+
+	if selfcpu == nil {
+		selfcpu = &psutil.CPUInfo{}
+	}
 
 	cpuinfo := CPUInfo{
 		NCPU:       r.ncpu,

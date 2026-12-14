@@ -3,6 +3,7 @@ package psutil
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -235,4 +236,39 @@ func TestSystemCPUWithoutReadings(t *testing.T) {
 	_, err := u.CPU()
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 2*time.Second)
+}
+
+// If the CPU times can't be read on the platform, the CPU usage is 0 right away, without an error.
+func TestSystemCPUUnavailable(t *testing.T) {
+	u := &util{
+		ncpu:                4,
+		cpuTimesUnavailable: true,
+		readCPUTimes: func() (*cpuTimesStat, error) {
+			return nil, errors.New("not implemented yet")
+		},
+	}
+
+	start := time.Now()
+
+	info, err := u.CPU()
+	require.NoError(t, err)
+	require.Equal(t, &CPUInfo{Idle: 100}, info)
+	require.Less(t, time.Since(start), 100*time.Millisecond)
+
+	require.False(t, u.CPUTimesAvailable())
+	require.True(t, (&util{}).CPUTimesAvailable())
+}
+
+// The CPU times are available, except on macOS without cgo.
+func TestCPUTimesAvailable(t *testing.T) {
+	u, err := New("", nil)
+	require.NoError(t, err)
+	defer u.Cancel()
+
+	available := u.(*util).CPUTimesAvailable()
+	require.Equal(t, cpuTimesAvailable, available)
+
+	if runtime.GOOS != "darwin" {
+		require.True(t, available)
+	}
 }
