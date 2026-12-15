@@ -1,8 +1,10 @@
 package api
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/datarhei/core/v16/cluster/store"
 	"github.com/datarhei/core/v16/encoding/json"
@@ -149,10 +151,42 @@ type ProcessConfigIO struct {
 }
 
 type ProcessConfigIOCleanup struct {
+	// Name of the filesystem, e.g. "mem". It must not contain ":". If it is empty, the pattern has
+	// the form [filesystem]:[pattern], which is also the form of the rules in responses for now.
+	Filesystem string `json:"filesystem,omitempty"`
+	// Pattern of the files to clean up. With a filesystem, a ":" in the pattern is part of it.
 	Pattern       string `json:"pattern" validate:"required"`
 	MaxFiles      uint   `json:"max_files" format:"uint"`
 	MaxFileAge    uint   `json:"max_file_age_seconds" format:"uint"`
 	PurgeOnDelete bool   `json:"purge_on_delete"`
+}
+
+// UnmarshalJSON rejects a filesystem whose name contains ":", because the rule is stored in the form
+// [filesystem]:[pattern].
+func (c *ProcessConfigIOCleanup) UnmarshalJSON(data []byte) error {
+	type plain ProcessConfigIOCleanup
+
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+
+	if strings.Contains(p.Filesystem, ":") {
+		return fmt.Errorf("the filesystem of a cleanup rule must not contain ':': %s", p.Filesystem)
+	}
+
+	*c = ProcessConfigIOCleanup(p)
+
+	return nil
+}
+
+// pattern returns the pattern of the rule in the form [filesystem]:[pattern], as the core stores it.
+func (c *ProcessConfigIOCleanup) pattern() string {
+	if len(c.Filesystem) == 0 {
+		return c.Pattern
+	}
+
+	return c.Filesystem + ":" + c.Pattern
 }
 
 type ProcessConfigLimits struct {
@@ -239,7 +273,7 @@ func (cfg *ProcessConfig) Marshal() (*app.Config, map[string]interface{}) {
 
 		for _, c := range x.Cleanup {
 			output.Cleanup = append(output.Cleanup, app.ConfigIOCleanup{
-				Pattern:       c.Pattern,
+				Pattern:       c.pattern(),
 				MaxFiles:      c.MaxFiles,
 				MaxFileAge:    c.MaxFileAge,
 				PurgeOnDelete: c.PurgeOnDelete,
@@ -340,6 +374,10 @@ func (cfg *ProcessConfig) Unmarshal(c *app.Config, metadata map[string]interface
 		io.Options = make([]string, len(x.Options))
 		copy(io.Options, x.Options)
 
+		// The rules are returned in the form [filesystem]:[pattern] for now, such that clients that
+		// expect this form keep working. Splitting them into the fields filesystem and pattern is
+		// possible once the clients send the rules back with both fields. The clients of the
+		// cluster nodes send this form as well, which nodes before the field filesystem expect.
 		for _, c := range x.Cleanup {
 			io.Cleanup = append(io.Cleanup, ProcessConfigIOCleanup{
 				Pattern:       c.Pattern,

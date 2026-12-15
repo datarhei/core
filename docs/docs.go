@@ -10123,6 +10123,10 @@ const docTemplate = `{
                 "pattern"
             ],
             "properties": {
+                "filesystem": {
+                    "description": "Name of the filesystem, e.g. \"mem\". It must not contain \":\". If it is empty, the pattern has\nthe form [filesystem]:[pattern], which is also the form of the rules in responses for now.",
+                    "type": "string"
+                },
                 "max_file_age_seconds": {
                     "type": "integer",
                     "format": "uint"
@@ -10132,6 +10136,7 @@ const docTemplate = `{
                     "format": "uint"
                 },
                 "pattern": {
+                    "description": "Pattern of the files to clean up. With a filesystem, a \":\" in the pattern is part of it.",
                     "type": "string"
                 },
                 "purge_on_delete": {

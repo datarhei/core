@@ -3,6 +3,7 @@ package api
 import (
 	"testing"
 
+	"github.com/datarhei/core/v16/encoding/json"
 	"github.com/datarhei/core/v16/restream/app"
 
 	"github.com/stretchr/testify/require"
@@ -170,4 +171,45 @@ func TestProcessConfigZone(t *testing.T) {
 
 	restored, _ = p.Marshal()
 	require.Equal(t, "foobar", restored.Zone)
+}
+
+func TestProcessConfigCleanupFilesystem(t *testing.T) {
+	data := `{"id": "foobar", "input": [], "output": [{"id": "out", "address": "-", "cleanup": [
+		{"filesystem": "mem", "pattern": "/a:b/*.ts", "max_files": 5},
+		{"pattern": "disk:/c/*.ts", "max_file_age_seconds": 10}
+	]}]}`
+
+	p := ProcessConfig{}
+	require.NoError(t, json.Unmarshal([]byte(data), &p))
+
+	config, _ := p.Marshal()
+
+	// The core gets the rules in the form [filesystem]:[pattern], a ":" in the pattern stays
+	require.Equal(t, []app.ConfigIOCleanup{
+		{Pattern: "mem:/a:b/*.ts", MaxFiles: 5},
+		{Pattern: "disk:/c/*.ts", MaxFileAge: 10},
+	}, config.Output[0].Cleanup)
+
+	// The rules are returned in the form [filesystem]:[pattern], without the field filesystem
+	p = ProcessConfig{}
+	p.Unmarshal(config, nil)
+
+	require.Equal(t, []ProcessConfigIOCleanup{
+		{Pattern: "mem:/a:b/*.ts", MaxFiles: 5},
+		{Pattern: "disk:/c/*.ts", MaxFileAge: 10},
+	}, p.Output[0].Cleanup)
+
+	out, err := json.Marshal(p.Output[0].Cleanup[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(out), "filesystem")
+}
+
+func TestProcessConfigCleanupFilesystemInvalid(t *testing.T) {
+	data := `{"id": "foobar", "input": [], "output": [{"id": "out", "address": "-", "cleanup": [
+		{"filesystem": "mem:x", "pattern": "/*.ts"}
+	]}]}`
+
+	p := ProcessConfig{}
+	err := json.Unmarshal([]byte(data), &p)
+	require.ErrorContains(t, err, "the filesystem of a cleanup rule must not contain ':': mem:x")
 }

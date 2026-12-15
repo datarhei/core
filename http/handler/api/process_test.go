@@ -823,3 +823,52 @@ func BenchmarkAllProcesses(b *testing.B) {
 		require.Equal(b, response.Code, 200)
 	}
 }
+
+func TestAddProcessCleanupFilesystem(t *testing.T) {
+	router, err := getDummyRestreamRouter()
+	require.NoError(t, err)
+
+	data := bytes.Buffer{}
+	_, err = data.ReadFrom(mock.Read(t, "./fixtures/addProcess.json"))
+	require.NoError(t, err)
+
+	process := api.ProcessConfig{}
+	require.NoError(t, json.Unmarshal(data.Bytes(), &process))
+
+	// The filesystem in its own field
+	process.Output[0].Cleanup = []api.ProcessConfigIOCleanup{
+		{Filesystem: "mem", Pattern: "/test_*.ts", MaxFiles: 5},
+	}
+
+	encoded, err := json.Marshal(&process)
+	require.NoError(t, err)
+
+	mock.Request(t, http.StatusOK, router, "POST", "/", bytes.NewReader(encoded))
+
+	response := mock.Request(t, http.StatusOK, router, "GET", "/test/config", nil)
+
+	config := api.ProcessConfig{}
+	require.NoError(t, json.Unmarshal(response.Raw, &config))
+
+	// It's returned in the form [filesystem]:[pattern]
+	require.Equal(t, []api.ProcessConfigIOCleanup{
+		{Pattern: "mem:/test_*.ts", MaxFiles: 5},
+	}, config.Output[0].Cleanup)
+
+	// An unknown filesystem is rejected, as with the form [filesystem]:[pattern]
+	process.ID = "test2"
+	process.Output[0].Cleanup = []api.ProcessConfigIOCleanup{
+		{Filesystem: "foo", Pattern: "/test_*.ts"},
+	}
+
+	encoded, err = json.Marshal(&process)
+	require.NoError(t, err)
+
+	mock.Request(t, http.StatusBadRequest, router, "POST", "/", bytes.NewReader(encoded))
+
+	// A filesystem with ":" is rejected
+	body := bytes.NewReader([]byte(`{"id": "test3", "input": [{"id": "in", "address": "testsrc", "options": ["-f", "lavfi"]}],
+		"output": [{"id": "out", "address": "-", "options": ["-f", "null"], "cleanup": [{"filesystem": "mem:x", "pattern": "/*.ts"}]}]}`))
+
+	mock.Request(t, http.StatusBadRequest, router, "POST", "/", body)
+}
