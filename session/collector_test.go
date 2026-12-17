@@ -211,3 +211,32 @@ func TestSessionInitResetsBytes(t *testing.T) {
 	require.Equal(t, uint64(0), s.txBytes)
 	require.True(t, s.closedAt.IsZero())
 }
+
+func TestEgressAfterClose(t *testing.T) {
+	c, err := createCollector(time.Hour, time.Hour, nil)
+	require.NoError(t, err)
+	defer c.stop()
+
+	c.RegisterAndActivate("foo", "", "", "")
+
+	// A handler may still hold a session while it gets closed
+	c.lock.session.RLock()
+	foo := c.sessions["foo"]
+	c.lock.session.RUnlock()
+
+	c.Close("foo")
+
+	require.Eventually(t, func() bool {
+		return !c.IsKnownSession("foo")
+	}, time.Second, 10*time.Millisecond)
+
+	c.RegisterAndActivate("bar", "", "", "")
+
+	foo.Egress(1000)
+
+	sessions := c.Active()
+
+	require.Len(t, sessions, 1)
+	require.Equal(t, "bar", sessions[0].ID)
+	require.Equal(t, uint64(0), sessions[0].TxBytes)
+}

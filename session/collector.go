@@ -224,10 +224,9 @@ type collector struct {
 	id     string
 	logger log.Logger
 
-	sessions    map[string]*session
-	sessionPool sync.Pool
-	sessionsWG  sync.WaitGroup
-	sessionsCh  chan<- Session
+	sessions   map[string]*session
+	sessionsWG sync.WaitGroup
+	sessionsCh chan<- Session
 
 	staleCallback func(*session)
 
@@ -313,12 +312,6 @@ func newCollector(id string, sessionsCh chan<- Session, logger log.Logger, histo
 		c.inactiveTimeout = c.sessionTimeout
 	}
 
-	c.sessionPool = sync.Pool{
-		New: func() interface{} {
-			return &session{}
-		},
-	}
-
 	c.sessions = map[string]*session{}
 	c.history.Sessions = map[string]totals{}
 
@@ -393,8 +386,6 @@ func newCollector(id string, sessionsCh chan<- Session, logger log.Logger, histo
 				TopTxBitrate: sess.TopTxBitrate(),
 			}
 		}
-
-		c.sessionPool.Put(sess)
 
 		c.currentActiveSessions--
 	}
@@ -563,7 +554,7 @@ func (c *collector) Register(id, reference, location, peer string) {
 	})
 
 	c.sessionsWG.Add(1)
-	sess := c.sessionPool.Get().(*session)
+	sess := &session{}
 	sess.Init(id, reference, c.staleCallback, c.inactiveTimeout, c.sessionTimeout, logger)
 
 	logger.Debug().Log("Pending")
