@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -506,4 +507,49 @@ func TestUnknownSessionForSegment(t *testing.T) {
 	response := mock.Request(t, http.StatusOK, router, "GET", "/segment.ts?session=3oRbQBp4WhQtwzkdyad4Wx", nil)
 
 	require.Equal(t, http.StatusOK, response.Code)
+}
+
+func TestHLSSessionTxBytes(t *testing.T) {
+	collector, sessions := newLoggedCollector(t, "hls")
+
+	data, err := os.ReadFile("./fixtures/segments_v6.txt")
+	require.NoError(t, err)
+
+	router := getFileRouter(t, map[string][]byte{
+		"/stream.m3u8":      data,
+		"/test_0_0_0303.ts": bytes.Repeat([]byte("x"), 5000),
+		"/test_0_0_0304.ts": bytes.Repeat([]byte("y"), 7000),
+	}, NewWithConfig(Config{
+		HLSEgressCollector: collector,
+	}))
+
+	// Without a session, the client gets a master playlist that points to the
+	// playlist with a new session ID. Master playlists aren't counted.
+	response := mock.Request(t, http.StatusOK, router, "GET", "/stream.m3u8", nil)
+
+	lines := strings.Split(string(response.Raw), "\n")
+	playlist := lines[len(lines)-1]
+	require.True(t, strings.HasPrefix(playlist, "stream.m3u8?session="), playlist)
+
+	response = mock.Request(t, http.StatusOK, router, "GET", "/"+playlist, nil)
+	expected := responseSize(response)
+
+	// The client gets the rewritten playlist
+	require.NotEqual(t, data, response.Raw)
+
+	// The query of the first segment, including the session ID
+	_, query, found := strings.Cut(strings.Split(string(response.Raw), "\n")[7], "?")
+	require.True(t, found)
+	require.Contains(t, query, "session=")
+
+	for _, segment := range []string{"/test_0_0_0303.ts", "/test_0_0_0304.ts"} {
+		response = mock.Request(t, http.StatusOK, router, "GET", segment+"?"+query, nil)
+		expected += responseSize(response)
+	}
+
+	logged := sessions()
+	require.Len(t, logged, 1)
+
+	// Each playlist counts once, with the size of the rewritten playlist
+	require.Equal(t, uint64(expected), logged[0].TxBytes)
 }

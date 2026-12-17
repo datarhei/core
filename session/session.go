@@ -52,6 +52,7 @@ func (s *session) Init(id, reference string, closeCallback func(*session), inact
 	s.id = id
 	s.reference = reference
 	s.createdAt = time.Now()
+	s.closedAt = time.Time{}
 
 	s.logger = logger
 
@@ -64,6 +65,10 @@ func (s *session) Init(id, reference string, closeCallback func(*session), inact
 
 	s.rxBitrate, _ = average.NewSMA(averageWindow, averageGranularity)
 	s.txBitrate, _ = average.NewSMA(averageWindow, averageGranularity)
+
+	// The session may come from a pool and still carry the bytes of its previous use.
+	s.rxBytes = 0
+	s.txBytes = 0
 
 	s.topRxBitrate = 0.0
 	s.topTxBitrate = 0.0

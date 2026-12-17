@@ -212,6 +212,10 @@ func (h *handler) handleHLSEgress(c echo.Context, _ string, data map[string]inte
 	segments := map[string]hlsSegment{}
 
 	if rewrite {
+		// The handler wrote into the rewriter, which already counted towards res.Size.
+		// Only the bytes written to the client from here on count.
+		res.Size = 0
+
 		if res.Status < 200 || res.Status >= 300 {
 			res.Write(rewriter.buffer.Bytes())
 			mem.Put(rewriter.buffer)

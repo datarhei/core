@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/datarhei/core/v16/io/fs"
+	"github.com/datarhei/core/v16/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -188,4 +189,25 @@ func TestHistoryRestoreInvalid(t *testing.T) {
 	c.Close("foo")
 
 	<-sessions
+}
+
+func TestSessionInitResetsBytes(t *testing.T) {
+	s := &session{}
+
+	s.Init("foo", "ref", nil, time.Hour, time.Hour, log.New(""))
+	s.Ingress(100)
+	s.Egress(1000)
+	s.close()
+
+	require.Equal(t, uint64(100), s.rxBytes)
+	require.Equal(t, uint64(1000), s.txBytes)
+	require.False(t, s.closedAt.IsZero())
+
+	// A session from the pool must not carry the bytes of its previous use
+	s.Init("bar", "ref", nil, time.Hour, time.Hour, log.New(""))
+	defer s.close()
+
+	require.Equal(t, uint64(0), s.rxBytes)
+	require.Equal(t, uint64(0), s.txBytes)
+	require.True(t, s.closedAt.IsZero())
 }
