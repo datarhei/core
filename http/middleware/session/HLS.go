@@ -301,6 +301,8 @@ func (h *handler) handleHLSEgress(c echo.Context, _ string, data map[string]inte
 		// This is a master file. No further processing needed
 		userdata.Set("hlsstats", sdata)
 
+		h.countHLSEgress(sessionID, res)
+
 		return nil
 	}
 
@@ -374,13 +376,7 @@ func (h *handler) handleHLSEgress(c echo.Context, _ string, data map[string]inte
 	userdata.Set("hlsstats", sdata)
 
 	if isM3U8 || isSegment {
-		if res.Status >= 200 && res.Status < 300 {
-			// Collect how many bytes we've written in this session
-			buffer := mem.Get()
-			h.hlsEgressCollector.Egress(sessionID, headerSize(res.Header(), buffer))
-			h.hlsEgressCollector.Egress(sessionID, res.Size)
-			mem.Put(buffer)
-
+		if h.countHLSEgress(sessionID, res) {
 			if isSegment {
 				// Activate the session. If the session is already active, this is a noop
 				h.hlsEgressCollector.Activate(sessionID)
@@ -389,6 +385,21 @@ func (h *handler) handleHLSEgress(c echo.Context, _ string, data map[string]inte
 	}
 
 	return nil
+}
+
+// countHLSEgress adds the size of a successful response to the egress of the session.
+// It returns whether the response has been counted.
+func (h *handler) countHLSEgress(sessionID string, res *echo.Response) bool {
+	if res.Status < 200 || res.Status >= 300 {
+		return false
+	}
+
+	buffer := mem.Get()
+	h.hlsEgressCollector.Egress(sessionID, headerSize(res.Header(), buffer))
+	h.hlsEgressCollector.Egress(sessionID, res.Size)
+	mem.Put(buffer)
+
+	return true
 }
 
 func mergeSegments(have, fresh map[string]hlsSegment) map[string]hlsSegment {

@@ -524,15 +524,16 @@ func TestHLSSessionTxBytes(t *testing.T) {
 	}))
 
 	// Without a session, the client gets a master playlist that points to the
-	// playlist with a new session ID. Master playlists aren't counted.
+	// playlist with a new session ID
 	response := mock.Request(t, http.StatusOK, router, "GET", "/stream.m3u8", nil)
+	expected := responseSize(response)
 
 	lines := strings.Split(string(response.Raw), "\n")
 	playlist := lines[len(lines)-1]
 	require.True(t, strings.HasPrefix(playlist, "stream.m3u8?session="), playlist)
 
 	response = mock.Request(t, http.StatusOK, router, "GET", "/"+playlist, nil)
-	expected := responseSize(response)
+	expected += responseSize(response)
 
 	// The client gets the rewritten playlist
 	require.NotEqual(t, data, response.Raw)
