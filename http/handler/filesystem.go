@@ -142,7 +142,8 @@ func (h *FSHandler) PutFile(c echo.Context) error {
 
 	req := c.Request()
 
-	_, created, err := h.FS.Filesystem.WriteFileReader(path, req.Body, -1)
+	// The content length is -1 if it's not known, e.g. with chunked transfer encoding.
+	_, created, err := h.FS.Filesystem.WriteFileReader(path, req.Body, int(req.ContentLength))
 	if err != nil {
 		return apierrors.Err(http.StatusBadRequest, "", "%s", err.Error())
 	}

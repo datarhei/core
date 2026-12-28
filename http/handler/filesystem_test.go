@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,4 +88,51 @@ func TestGetFileFilename(t *testing.T) {
 	rec = request(http.MethodGet, "/missing.txt?filename=foo.txt", nil)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	require.Empty(t, rec.Header().Values("Content-Disposition"))
+}
+
+type hintRecordingFilesystem struct {
+	fs.Filesystem
+
+	hints []int
+}
+
+func (h *hintRecordingFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int) (int64, bool, error) {
+	h.hints = append(h.hints, sizeHint)
+
+	return h.Filesystem.WriteFileReader(path, r, sizeHint)
+}
+
+func TestPutFileSizeHint(t *testing.T) {
+	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
+	require.NoError(t, err)
+
+	recorder := &hintRecordingFilesystem{Filesystem: memfs}
+
+	handler := NewFS(httpfs.FS{
+		Name:       "mem",
+		Mountpoint: "/",
+		Filesystem: recorder,
+	})
+
+	router := mock.DummyEcho()
+	router.PUT("/*", handler.PutFile)
+
+	// With Content-Length
+	req := httptest.NewRequest(http.MethodPut, "/file.txt", strings.NewReader("0123456789"))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	// Without Content-Length, e.g. chunked
+	req = httptest.NewRequest(http.MethodPut, "/file.txt", io.NopCloser(strings.NewReader("abcde")))
+	req.ContentLength = -1
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+
+	require.Equal(t, []int{10, -1}, recorder.hints)
+
+	data, err := memfs.ReadFile("/file.txt")
+	require.NoError(t, err)
+	require.Equal(t, "abcde", string(data))
 }
