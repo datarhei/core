@@ -991,8 +991,11 @@ func validateConfig(config *app.Config, fss []rfs.Filesystem, ffmpeg ffmpeg.FFmp
 					hasFiles = true
 				}
 
-				dir := filepath.Dir(strings.TrimPrefix(io.Address, "file:"+basedir))
-				fs.MkdirAll(dir, 0755)
+				// An address for the tee muxer can contain several files.
+				for _, file := range outputFiles(io.Address) {
+					dir := filepath.Dir(strings.TrimPrefix(file, basedir))
+					fs.MkdirAll(dir, 0755)
+				}
 			}
 		}
 
@@ -1020,16 +1023,47 @@ func validateInputAddress(address, _ string, ffmpeg ffmpeg.FFmpeg) (string, erro
 	return address, nil
 }
 
+// teeOptions matches the options in front of an address for the tee muxer.
+var teeOptions = regexp.MustCompile(`^\[[^\]]*\]`)
+
+// isTeeAddress returns whether the address is an address for the tee muxer.
+func isTeeAddress(address string) bool {
+	return strings.Contains(address, "|") || strings.HasPrefix(address, "[")
+}
+
+// outputFiles returns the paths of the files that a validated output address
+// writes to. Devices are not included. An address for the tee muxer can contain
+// several files.
+func outputFiles(address string) []string {
+	addresses := []string{address}
+	if isTeeAddress(address) {
+		addresses = strings.Split(address, "|")
+	}
+
+	files := []string{}
+
+	for _, a := range addresses {
+		a = teeOptions.ReplaceAllString(a, "")
+
+		file, isFile := strings.CutPrefix(a, "file:")
+		if !isFile || strings.HasPrefix(file, "/dev/") {
+			continue
+		}
+
+		files = append(files, file)
+	}
+
+	return files
+}
+
 // validateOutputAddress checks whether the given output address is valid and is allowed to be used.
 func validateOutputAddress(address, basedir string, ffmpeg ffmpeg.FFmpeg) (string, bool, error) {
 	// If the address contains a "|" or it starts with a "[", then assume that it
 	// is an address for the tee muxer.
-	if strings.Contains(address, "|") || strings.HasPrefix(address, "[") {
+	if isTeeAddress(address) {
 		addresses := strings.Split(address, "|")
 
 		isFile := false
-
-		teeOptions := regexp.MustCompile(`^\[[^\]]*\]`)
 
 		for i, a := range addresses {
 			options := teeOptions.FindString(a)

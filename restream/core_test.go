@@ -1227,6 +1227,73 @@ func TestConfigValidationWithMkdir(t *testing.T) {
 	os.RemoveAll("./testing")
 }
 
+func TestConfigValidationTeeDirectories(t *testing.T) {
+	t.Parallel()
+
+	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
+	require.NoError(t, err)
+
+	rs := rsi.(*restream)
+
+	root := t.TempDir()
+
+	diskfs, err := fs.NewRootedDiskFilesystem(fs.RootedDiskConfig{
+		Root: root,
+	})
+	require.NoError(t, err)
+
+	diskfs.SetMetadata("base", "/core/data")
+
+	diskrfs, err := rfs.New(rfs.Config{
+		FS:       diskfs,
+		Interval: time.Second,
+	})
+	require.NoError(t, err)
+
+	config := getDummyProcess()
+	config.Output[0].Address = "[f=hls:hls_time=4:hls_segment_filename=/core/data/hls/a/seg_%d.ts]/core/data/hls/a/stream.m3u8" +
+		"|[f=null]file:/core/data/b/c/null.mp4" +
+		"|[f=null]/dev/null" +
+		"|[f=flv]rtmp://example.com/live/stream"
+
+	hasfiles, err := validateConfig(config, []rfs.Filesystem{diskrfs}, rs.ffmpeg)
+	require.NoError(t, err)
+	require.True(t, hasfiles)
+
+	for _, dir := range []string{"/hls/a", "/b/c"} {
+		info, err := diskfs.Stat(dir)
+		require.NoError(t, err, dir)
+		require.True(t, info.IsDir(), dir)
+	}
+
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+
+	require.ElementsMatch(t, []string{"hls", "b"}, names)
+}
+
+func TestOutputFiles(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string][]string{
+		"file:/core/data/foobar": {"/core/data/foobar"},
+		"http://example.com":     {},
+		"pipe:":                  {},
+		"file:/dev/null":         {},
+		"[f=null]file:/core/data/a|[onfail=ignore]file:/core/data/b/c|[f=flv]rtmp://example.com/live":    {"/core/data/a", "/core/data/b/c"},
+		"[f=null]file:/dev/null|[f=hls:hls_segment_filename=/core/data/x/%d.ts]file:/core/data/x/y.m3u8": {"/core/data/x/y.m3u8"},
+	}
+
+	for address, files := range tests {
+		require.ElementsMatch(t, files, outputFiles(address), address)
+	}
+}
+
 func TestConfigValidationFFmpeg(t *testing.T) {
 	t.Parallel()
 
