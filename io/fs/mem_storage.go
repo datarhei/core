@@ -3,7 +3,6 @@ package fs
 import (
 	"sync"
 
-	"github.com/datarhei/core/v16/mem"
 	"github.com/dolthub/swiss"
 	"github.com/puzpuzpuz/xsync/v3"
 )
@@ -21,8 +20,9 @@ type memStorage interface {
 	// i.e. all changes to the file will be reflected on the storage.
 	Load(key string) (file *memFile, ok bool)
 
-	// LoadAndCopy loads a file from the storage. This is a copy of file
-	// metadata and content.
+	// LoadAndCopy loads a file from the storage. This is a copy of the file
+	// metadata. The content is shared with the stored file and must not be
+	// modified.
 	LoadAndCopy(key string) (file *memFile, ok bool)
 
 	// Has checks whether a file exists at path.
@@ -85,13 +85,7 @@ func (m *mapOfStorage) LoadAndCopy(key string) (*memFile, bool) {
 			lastMod: file.lastMod,
 			linkTo:  file.linkTo,
 		},
-		data: nil,
-		r:    nil,
-	}
-
-	if file.data != nil {
-		newFile.data = mem.Get()
-		file.data.WriteTo(newFile.data)
+		data: file.data,
 	}
 
 	return newFile, true
@@ -172,13 +166,7 @@ func (m *mapStorage) LoadAndCopy(key string) (*memFile, bool) {
 			lastMod: v.lastMod,
 			linkTo:  v.linkTo,
 		},
-		data: nil,
-		r:    nil,
-	}
-
-	if v.data != nil {
-		newFile.data = mem.Get()
-		v.data.WriteTo(newFile.data)
+		data: v.data,
 	}
 
 	return newFile, true
@@ -266,13 +254,7 @@ func (m *swissMapStorage) LoadAndCopy(key string) (*memFile, bool) {
 			lastMod: file.lastMod,
 			linkTo:  file.linkTo,
 		},
-		data: nil,
-		r:    nil,
-	}
-
-	if file.data != nil {
-		newFile.data = mem.Get()
-		file.data.WriteTo(newFile.data)
+		data: file.data,
 	}
 
 	return newFile, true

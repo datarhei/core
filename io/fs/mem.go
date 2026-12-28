@@ -69,8 +69,13 @@ func (f *memFileInfo) IsDir() bool {
 
 type memFile struct {
 	memFileInfo
-	data *mem.Buffer // Contents of the file
-	r    io.ReadSeeker
+
+	// Contents of the file. The data is exactly as large as the file and it's never
+	// modified after the file has been stored, such that it can be shared with all
+	// readers of the file. A change of the file stores a new memFile.
+	data []byte
+
+	r io.ReadSeeker
 }
 
 func (f *memFile) Name() string {
@@ -112,14 +117,75 @@ func (f *memFile) Close() error {
 		err = io.EOF
 	}
 
+	// The data is not touched, because it's shared with the stored file
+	// and other readers. It's released by the garbage collector.
 	f.r = nil
 
-	if f.data != nil {
-		mem.Put(f.data)
-		f.data = nil
+	return err
+}
+
+// cloneData returns a copy of data that is exactly as large as data. bytes.Clone
+// might return a larger slice.
+func cloneData(data []byte) []byte {
+	c := make([]byte, len(data))
+	copy(c, data)
+
+	return c
+}
+
+// maxPreallocSize is the largest size hint that is allocated up front when
+// writing a file. Larger hints are not trusted, because they might be wrong.
+const maxPreallocSize = 16 * 1024 * 1024
+
+// readData reads all data from r into a slice that is exactly as large as the data.
+// The size hint is the expected size of the data, or 0 or less if it's not known.
+func readData(r io.Reader, sizeHint int) ([]byte, error) {
+	if sizeHint > 0 && sizeHint <= maxPreallocSize {
+		data := make([]byte, sizeHint)
+
+		n, err := io.ReadFull(r, data)
+		if err != nil {
+			if err != io.EOF && err != io.ErrUnexpectedEOF {
+				return nil, err
+			}
+
+			// Less data than expected
+			return cloneData(data[:n]), nil
+		}
+
+		// Check whether there's more data than expected
+		probe := [1]byte{}
+
+		m, err := io.ReadFull(r, probe[:])
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+
+		if m == 0 {
+			return data, nil
+		}
+
+		rest, err := readData(r, 0)
+		if err != nil {
+			return nil, err
+		}
+
+		all := make([]byte, 0, len(data)+1+len(rest))
+		all = append(all, data...)
+		all = append(all, probe[0])
+		all = append(all, rest...)
+
+		return all, nil
 	}
 
-	return err
+	buffer := mem.Get()
+	defer mem.Put(buffer)
+
+	if _, err := buffer.ReadFrom(r); err != nil {
+		return nil, err
+	}
+
+	return cloneData(buffer.Bytes()), nil
 }
 
 type memFilesystem struct {
@@ -341,7 +407,7 @@ func (fs *memFilesystem) Open(path string) File {
 		newFile.size = file.size
 	}
 
-	newFile.r = newFile.data.Reader()
+	newFile.r = bytes.NewReader(newFile.data)
 
 	return newFile
 }
@@ -361,7 +427,11 @@ func (fs *memFilesystem) ReadFile(path string) ([]byte, error) {
 		}
 	}
 
-	return file.data.Bytes(), nil
+	// The data is shared with all readers, the caller gets a copy that it can modify.
+	data := make([]byte, len(file.data))
+	copy(data, file.data)
+
+	return data, nil
 }
 
 func (fs *memFilesystem) Symlink(oldname, newname string) error {
@@ -425,23 +495,20 @@ func (fs *memFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int)
 			size:    0,
 			lastMod: time.Now(),
 		},
-		data: mem.Get(),
 	}
 
-	size, err := newFile.data.ReadFrom(r)
+	data, err := readData(r, sizeHint)
 	if err != nil {
 		fs.logger.WithFields(log.Fields{
-			"path":           path,
-			"filesize_bytes": size,
-			"error":          err,
+			"path":  path,
+			"error": err,
 		}).Warn().Log("Incomplete file")
-
-		newFile.Close()
 
 		return -1, false, fmt.Errorf("incomplete file")
 	}
 
-	newFile.size = size
+	newFile.data = data
+	newFile.size = int64(len(data))
 
 	oldFile, replace := fs.storage.Store(path, newFile)
 
@@ -494,20 +561,25 @@ func (fs *memFilesystem) AppendFileReader(path string, r io.Reader, sizeHint int
 		return size, err
 	}
 
-	size, err := file.data.ReadFrom(r)
+	appended, err := readData(r, sizeHint)
 	if err != nil {
 		fs.logger.WithFields(log.Fields{
-			"path":           path,
-			"filesize_bytes": size,
-			"error":          err,
+			"path":  path,
+			"error": err,
 		}).Warn().Log("Incomplete file")
-
-		file.Close()
 
 		return -1, fmt.Errorf("incomplete file")
 	}
 
-	file.size += size
+	size := int64(len(appended))
+
+	// The stored data must not be modified, because others might read it.
+	data := make([]byte, 0, len(file.data)+len(appended))
+	data = append(data, file.data...)
+	data = append(data, appended...)
+
+	file.data = data
+	file.size = int64(len(data))
 	file.lastMod = time.Now()
 
 	oldFile, replace := fs.storage.Store(path, file)
