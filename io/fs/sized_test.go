@@ -1,8 +1,11 @@
 package fs
 
 import (
+	"bytes"
+	"fmt"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -354,4 +357,111 @@ func TestSizedPurgeOrder(t *testing.T) {
 
 		require.Nil(t, file)
 	})
+}
+
+func TestSizedWriteHint(t *testing.T) {
+	data := []byte("0123456789")
+
+	for _, purge := range []bool{false, true} {
+		t.Run(fmt.Sprintf("purge=%v", purge), func(t *testing.T) {
+			fs, _ := NewSizedFilesystem(newMemFS(), 20, purge)
+
+			// Correct hint
+			size, created, err := fs.WriteFileReader("/exact", iotest.HalfReader(bytes.NewReader(data)), len(data))
+			require.NoError(t, err)
+			require.True(t, created)
+			require.Equal(t, int64(10), size)
+
+			// Hint larger than the data: the real size counts
+			size, _, err = fs.WriteFileReader("/large", iotest.HalfReader(bytes.NewReader(data[:4])), len(data))
+			require.NoError(t, err)
+			require.Equal(t, int64(4), size)
+
+			cur, _ := fs.Size()
+			require.Equal(t, int64(14), cur)
+
+			// More data than announced is rejected and nothing is stored
+			_, _, err = fs.WriteFileReader("/small", iotest.HalfReader(bytes.NewReader(data[:6])), 3)
+			require.Error(t, err)
+			require.False(t, sizedHas(fs, "/small"))
+
+			_, err = fs.AppendFileReader("/large", iotest.HalfReader(bytes.NewReader(data[:6])), 3)
+			require.Error(t, err)
+
+			stored, err := fs.ReadFile("/large")
+			require.NoError(t, err)
+			require.Equal(t, data[:4], stored)
+
+			cur, _ = fs.Size()
+			require.Equal(t, int64(14), cur)
+
+			// Append with a correct hint
+			size, err = fs.AppendFileReader("/large", bytes.NewReader(data[4:6]), 2)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), size)
+
+			stored, err = fs.ReadFile("/large")
+			require.NoError(t, err)
+			require.Equal(t, data[:6], stored)
+
+			cur, _ = fs.Size()
+			require.Equal(t, int64(16), cur)
+		})
+	}
+}
+
+func TestSizedWriteNoHint(t *testing.T) {
+	data := []byte("0123456789")
+
+	fs, _ := NewSizedFilesystem(newMemFS(), 15, false)
+
+	size, _, err := fs.WriteFileReader("/a", iotest.HalfReader(bytes.NewReader(data)), -1)
+	require.NoError(t, err)
+	require.Equal(t, int64(10), size)
+
+	length, capacity := storedFile(t, fs.(*sizedFilesystem).Filesystem, "/a")
+	require.Equal(t, 10, length)
+	require.Equal(t, 10, capacity)
+
+	// Doesn't fit anymore
+	_, _, err = fs.WriteFileReader("/b", iotest.HalfReader(bytes.NewReader(data)), -1)
+	require.Error(t, err)
+	require.False(t, sizedHas(fs, "/b"))
+
+	// Too big at all
+	_, _, err = fs.WriteFileReader("/c", bytes.NewReader(bytes.Repeat(data, 2)), -1)
+	require.Error(t, err)
+	require.False(t, sizedHas(fs, "/c"))
+
+	size, err = fs.AppendFileReader("/a", iotest.HalfReader(bytes.NewReader(data[:5])), -1)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), size)
+
+	length, capacity = storedFile(t, fs.(*sizedFilesystem).Filesystem, "/a")
+	require.Equal(t, 15, length)
+	require.Equal(t, 15, capacity)
+
+	_, err = fs.AppendFileReader("/a", iotest.HalfReader(bytes.NewReader(data[:1])), -1)
+	require.Error(t, err)
+
+	cur, _ := fs.Size()
+	require.Equal(t, int64(15), cur)
+}
+
+func TestSizedWriteHintExactSize(t *testing.T) {
+	fs, _ := NewSizedFilesystem(newMemFS(), 10*1024*1024, false)
+
+	data := bytes.Repeat([]byte{'x'}, 1024*1024)
+
+	_, _, err := fs.WriteFileReader("/a", iotest.HalfReader(bytes.NewReader(data)), len(data))
+	require.NoError(t, err)
+
+	length, capacity := storedFile(t, fs.(*sizedFilesystem).Filesystem, "/a")
+	require.Equal(t, len(data), length)
+	require.Equal(t, len(data), capacity)
+}
+
+func sizedHas(fs Filesystem, path string) bool {
+	_, err := fs.Stat(path)
+	return err == nil
 }
