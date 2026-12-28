@@ -240,14 +240,12 @@ func (fs *s3Filesystem) ReadFile(path string) ([]byte, error) {
 
 	defer file.Close()
 
-	buf := mem.Get() // here we take out a buffer for good
-
-	_, err := buf.ReadFrom(file)
-	if err != nil {
-		return nil, err
+	sizeHint := -1
+	if info, err := file.Stat(); err == nil {
+		sizeHint = int(info.Size())
 	}
 
-	return buf.Bytes(), nil
+	return readData(file, sizeHint)
 }
 
 func (fs *s3Filesystem) write(path string, r io.Reader) (int64, bool, error) {
