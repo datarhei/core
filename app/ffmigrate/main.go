@@ -188,7 +188,7 @@ func migrateProcessConfig(logger log.Logger, config *app.Config, version string)
 		return false, fmt.Errorf("unsupported FFmpeg version: %w", err)
 	}
 
-	if targetmajor > 8 {
+	if targetmajor > 9 {
 		err := fmt.Errorf("unknown FFmpeg version found: %d", targetmajor)
 		logger.Error().WithError(err).Log("Unsupported FFmpeg version")
 		return false, fmt.Errorf("unsupported FFmpeg version: %w", err)
@@ -242,6 +242,13 @@ func migrateProcessConfig(logger log.Logger, config *app.Config, version string)
 		// Nothing happens
 
 		currentmajor = 8
+	}
+
+	if currentmajor == 8 && targetmajor > 9 {
+		// Migration from version 8 to version 9
+		// Nothing happens
+
+		currentmajor = 9
 	}
 
 	if migrated {
