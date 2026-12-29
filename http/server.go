@@ -62,6 +62,7 @@ import (
 	mwmime "github.com/datarhei/core/v16/http/middleware/mime"
 	mwredirect "github.com/datarhei/core/v16/http/middleware/redirect"
 	mwsession "github.com/datarhei/core/v16/http/middleware/session"
+	mwunknownproxy "github.com/datarhei/core/v16/http/middleware/unknownproxy"
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -337,7 +338,7 @@ func NewServer(config Config) (Server, error) {
 		return nil, err
 	}
 
-	unknownProxy, err := clientip.NewUnknownProxyMiddleware(clientip.UnknownProxyConfig{
+	unknownProxy, err := mwunknownproxy.NewWithConfig(mwunknownproxy.Config{
 		TrustedProxies: config.TrustedProxies,
 		Logger:         s.logger,
 	})

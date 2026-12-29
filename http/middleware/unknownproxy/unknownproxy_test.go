@@ -1,4 +1,4 @@
-package clientip
+package unknownproxy
 
 import (
 	"net/http"
@@ -16,7 +16,7 @@ func newUnknownProxyRouter(t *testing.T, trusted []string) (*echo.Echo, log.Buff
 
 	buffer := log.NewBufferWriter(log.Ldebug, 100)
 
-	mw, err := NewUnknownProxyMiddleware(UnknownProxyConfig{
+	mw, err := NewWithConfig(Config{
 		TrustedProxies: trusted,
 		Logger:         log.New("HTTP").WithOutput(buffer),
 	})
@@ -25,7 +25,7 @@ func newUnknownProxyRouter(t *testing.T, trusted []string) (*echo.Echo, log.Buff
 	router := echo.New()
 	router.Use(mw)
 	router.GET("/", func(c echo.Context) error {
-		if FromUnknownProxy(c) {
+		if Marked(c) {
 			return c.String(http.StatusOK, "marked")
 		}
 
@@ -102,7 +102,7 @@ func TestUnknownProxyTrusted(t *testing.T) {
 }
 
 func TestUnknownProxyInvalidRanges(t *testing.T) {
-	_, err := NewUnknownProxyMiddleware(UnknownProxyConfig{
+	_, err := NewWithConfig(Config{
 		TrustedProxies: []string{"127.0.0.1"},
 	})
 	require.Error(t, err)
@@ -111,7 +111,7 @@ func TestUnknownProxyInvalidRanges(t *testing.T) {
 func TestUnknownProxyNotMarked(t *testing.T) {
 	router := echo.New()
 	router.GET("/", func(c echo.Context) error {
-		require.False(t, FromUnknownProxy(c))
+		require.False(t, Marked(c))
 		return nil
 	})
 

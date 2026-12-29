@@ -9,7 +9,7 @@ import (
 
 	"github.com/datarhei/core/v16/app"
 	"github.com/datarhei/core/v16/http/api"
-	"github.com/datarhei/core/v16/http/clientip"
+	mwunknownproxy "github.com/datarhei/core/v16/http/middleware/unknownproxy"
 
 	jwtgo "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -77,7 +77,7 @@ func New(config Config) (JWT, error) {
 		if j.skipLocalhost {
 			// A request through a proxy on the same host that isn't trusted
 			// has the address of the proxy, so it doesn't count as localhost
-			if clientip.FromUnknownProxy(c) {
+			if mwunknownproxy.Marked(c) {
 				return false
 			}
 
