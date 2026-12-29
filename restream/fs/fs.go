@@ -48,6 +48,10 @@ type Filesystem interface {
 
 	// Stop()
 	Stop()
+
+	// RemoveEmptyDirs removes empty directories, if the filesystem has real directories.
+	// See fs.EmptyDirRemover. Returns the number of removed directories.
+	RemoveEmptyDirs(minAge time.Duration, keep func(dir string) bool) int
 }
 
 type filesystem struct {
@@ -113,6 +117,15 @@ func (rfs *filesystem) Stop() {
 
 		rfs.logger.Debug().Log("Stopping cleanup")
 	})
+}
+
+func (rfs *filesystem) RemoveEmptyDirs(minAge time.Duration, keep func(dir string) bool) int {
+	remover, ok := rfs.Filesystem.(fs.EmptyDirRemover)
+	if !ok {
+		return 0
+	}
+
+	return remover.RemoveEmptyDirs(minAge, keep)
 }
 
 func (rfs *filesystem) compilePatterns(patterns []Pattern) []Pattern {

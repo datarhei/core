@@ -206,6 +206,8 @@ func (r *restream) Start() {
 			go r.resourceObserver(ctx, r.resources, time.Second)
 		}
 
+		go r.emptyDirsObserver(ctx, emptyDirsInterval, emptyDirsMinAge)
+
 		r.tasks.Range(func(id app.ProcessID, t *task) bool {
 			t.Restore()
 
@@ -261,6 +263,92 @@ func (r *restream) Stop() {
 
 		r.startOnce = sync.Once{}
 	})
+}
+
+const (
+	// emptyDirsInterval is the interval for removing empty directories.
+	emptyDirsInterval = 10 * time.Minute
+
+	// emptyDirsMinAge is the time a directory has to be unchanged before it's removed.
+	emptyDirsMinAge = 10 * time.Minute
+)
+
+func (r *restream) emptyDirsObserver(ctx context.Context, interval, minAge time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.removeEmptyDirs(minAge)
+		}
+	}
+}
+
+// removeEmptyDirs removes the empty directories that haven't been changed for minAge
+// from the filesystems with real directories. Jobs that write into their own directory
+// leave it behind after their files have been removed. The directories of the outputs
+// of all processes are kept, because ffmpeg doesn't create them. They are only created
+// when a process starts. Returns the number of removed directories.
+func (r *restream) removeEmptyDirs(minAge time.Duration) int {
+	removed := 0
+
+	for _, fs := range r.fs.list {
+		basedir := "/"
+		if fs.Type() == "disk" {
+			basedir = fs.Metadata("base")
+		}
+
+		keep := r.outputDirs(basedir)
+
+		n := fs.RemoveEmptyDirs(minAge, func(dir string) bool {
+			_, ok := keep[dir]
+			return ok
+		})
+
+		if n != 0 {
+			r.logger.Info().WithFields(log.Fields{
+				"filesystem": fs.Name(),
+				"dirs":       n,
+			}).Log("Removed empty directories")
+		}
+
+		removed += n
+	}
+
+	return removed
+}
+
+// outputDirs returns the directories of the output files of all processes, relative
+// to basedir, e.g. "/a/b". The config of the last start of a process is used, because
+// its dynamic placeholders are resolved.
+func (r *restream) outputDirs(basedir string) map[string]struct{} {
+	dirs := map[string]struct{}{}
+
+	r.tasks.Range(func(_ app.ProcessID, t *task) bool {
+		config := t.StartConfig()
+		if config == nil {
+			config = t.ResolvedConfig()
+		}
+
+		for _, output := range config.Output {
+			address, isFile, err := validateOutputAddress(output.Address, basedir, r.ffmpeg)
+			if err != nil || !isFile {
+				continue
+			}
+
+			for _, file := range outputFiles(address) {
+				dir := filepath.Dir(strings.TrimPrefix(file, basedir))
+				dirs[filepath.Join("/", dir)] = struct{}{}
+			}
+		}
+
+		return true
+	})
+
+	return dirs
 }
 
 func (r *restream) resourceObserver(ctx context.Context, rsc resources.Resources, interval time.Duration) {

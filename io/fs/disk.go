@@ -446,7 +446,7 @@ func (fs *diskFilesystem) WriteFileReader(path string, r io.Reader, sizeHint int
 
 	f, err = os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {
-		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0644)
+		f, err = fs.openFile(path, os.O_WRONLY|os.O_CREATE, 0644)
 		if err != nil {
 			return -1, false, fmt.Errorf("creating file failed: %w", err)
 		}
@@ -544,7 +544,7 @@ func (fs *diskFilesystem) AppendFileReader(path string, r io.Reader, sizeHint in
 		created = false
 	}
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
+	f, err := fs.openFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
 	if err != nil {
 		return -1, err
 	}
@@ -658,7 +658,7 @@ func (fs *diskFilesystem) copyFile(src, dst string) error {
 		return fmt.Errorf("failed to create destination directory: %s: %w", dir, err)
 	}
 
-	destination, err := os.Create(dst)
+	destination, err := fs.openFile(dst, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0666)
 	if err != nil {
 		source.Close()
 		return fmt.Errorf("failed to create destination file: %w", err)
@@ -674,6 +674,80 @@ func (fs *diskFilesystem) copyFile(src, dst string) error {
 	source.Close()
 
 	return nil
+}
+
+// openFile opens the file at path, a path in the host filesystem. If the directory
+// of the file doesn't exist, it's created. The directory might have been removed by
+// RemoveEmptyDirs between creating it and opening the file.
+func (fs *diskFilesystem) openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	f, err := os.OpenFile(path, flag, perm)
+	if err == nil || flag&os.O_CREATE == 0 || !os.IsNotExist(err) {
+		return f, err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, err
+	}
+
+	return os.OpenFile(path, flag, perm)
+}
+
+func (fs *diskFilesystem) RemoveEmptyDirs(minAge time.Duration, keep func(dir string) bool) int {
+	type dir struct {
+		path    string
+		modTime time.Time
+	}
+
+	dirs := []dir{}
+
+	// The modification times are recorded before anything is removed. Removing a
+	// directory changes the modification time of its parent.
+	filepath.WalkDir(fs.root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+
+		// Symlinks are not followed, WalkDir reports them as files.
+		if !d.IsDir() || path == fs.root {
+			return nil
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+
+		dirs = append(dirs, dir{path: path, modTime: info.ModTime()})
+
+		return nil
+	})
+
+	deadline := time.Now().Add(-minAge)
+	removed := 0
+
+	// WalkDir reports a directory before its contents, in reverse the contents come first.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		d := dirs[i]
+
+		if d.modTime.After(deadline) {
+			continue
+		}
+
+		if keep != nil && keep(fs.eventName(d.path)) {
+			continue
+		}
+
+		// Fails for a directory that is not empty, e.g. because a file has just been written.
+		if err := os.Remove(d.path); err == nil {
+			removed++
+		}
+	}
+
+	if removed != 0 {
+		fs.logger.Debug().WithField("dirs", removed).Log("Removed empty directories")
+	}
+
+	return removed
 }
 
 func (fs *diskFilesystem) MkdirAll(path string, perm os.FileMode) error {

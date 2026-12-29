@@ -325,6 +325,12 @@ func (t *task) SetStartConfig(config *app.Config) {
 	t.startConfig.Store(config)
 }
 
+// StartConfig returns the config of the last start, or nil if the process hasn't
+// been started since it has been loaded or created.
+func (t *task) StartConfig() *app.Config {
+	return t.startConfig.Load()
+}
+
 // inputID returns the ID of the input with the address as reported by ffmpeg. The address
 // is looked up in the config of the last start. If it's not there, e.g. for an entry in the
 // report history from before a reload, it's looked up in the config of the task.

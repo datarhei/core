@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -1275,6 +1276,75 @@ func TestConfigValidationTeeDirectories(t *testing.T) {
 	}
 
 	require.ElementsMatch(t, []string{"hls", "b"}, names)
+}
+
+func TestRemoveEmptyDirsKeepsOutputDirs(t *testing.T) {
+	t.Parallel()
+
+	rsi, err := getDummyRestreamer(nil, nil, nil, nil, false)
+	require.NoError(t, err)
+
+	rs := rsi.(*restream)
+
+	root := t.TempDir()
+
+	diskfs, err := fs.NewRootedDiskFilesystem(fs.RootedDiskConfig{
+		Root: root,
+	})
+	require.NoError(t, err)
+
+	diskfs.SetMetadata("base", "/core/data")
+
+	diskrfs, err := rfs.New(rfs.Config{
+		FS:       diskfs,
+		Interval: time.Second,
+	})
+	require.NoError(t, err)
+
+	rs.fs.list = []rfs.Filesystem{diskrfs}
+
+	config := getDummyProcess()
+	config.Output[0].Address = "/core/data/cam/vod/recording/%d.mp4"
+	config.Output = append(config.Output, app.ConfigIO{
+		ID:      "tee",
+		Address: "[f=null]/core/data/tee/a/out.mp4|[f=flv]rtmp://example.com/live",
+	})
+
+	require.NoError(t, rs.AddProcess(config))
+
+	// A directory of a finished job
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "processing/sprites/job"), 0755))
+
+	setOld := func(dirs ...string) {
+		old := time.Now().Add(-time.Hour)
+		for _, dir := range dirs {
+			require.NoError(t, os.Chtimes(filepath.Join(root, dir), old, old))
+		}
+	}
+
+	setOld("cam/vod/recording", "cam/vod", "cam", "tee/a", "tee", "processing/sprites/job", "processing/sprites", "processing")
+
+	require.Equal(t, 3, rs.removeEmptyDirs(time.Minute))
+
+	for _, dir := range []string{"cam/vod/recording", "tee/a"} {
+		info, err := os.Stat(filepath.Join(root, dir))
+		require.NoError(t, err, dir)
+		require.True(t, info.IsDir(), dir)
+	}
+
+	_, err = os.Stat(filepath.Join(root, "processing"))
+	require.True(t, os.IsNotExist(err))
+
+	// Without the process its directories are not protected anymore
+	require.NoError(t, rs.DeleteProcess(config.ProcessID(), false))
+
+	setOld("cam/vod/recording", "cam/vod", "cam", "tee/a", "tee")
+
+	require.Equal(t, 5, rs.removeEmptyDirs(time.Minute))
+
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }
 
 func TestOutputFiles(t *testing.T) {

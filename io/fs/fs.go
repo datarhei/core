@@ -154,3 +154,14 @@ type Filesystem interface {
 	Metadata(key string) string
 	SetMetadata(key string, data string)
 }
+
+// EmptyDirRemover is implemented by filesystems with real directories that stay
+// when their last file has been removed.
+type EmptyDirRemover interface {
+	// RemoveEmptyDirs removes all empty directories that haven't been modified for at
+	// least minAge, except the root and the directories for which keep returns true.
+	// keep gets the path of a directory in this filesystem, e.g. "/a/b", and may be nil.
+	// A parent that only becomes empty by this removal is removed as well. Returns the
+	// number of removed directories.
+	RemoveEmptyDirs(minAge time.Duration, keep func(dir string) bool) int
+}
