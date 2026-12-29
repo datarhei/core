@@ -4,6 +4,8 @@ package unknownproxy
 
 import (
 	"net"
+	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -28,6 +30,11 @@ type Config struct {
 	// TrustedProxies are the address ranges of trusted proxies in CIDR notation.
 	TrustedProxies []string
 
+	// Header is the header from which the client address is taken for trusted proxies.
+	// Requests with this header are checked as well, in addition to X-Forwarded-For and
+	// X-Real-IP. Optional.
+	Header string
+
 	// Logger for the warnings, optional.
 	Logger log.Logger
 }
@@ -51,6 +58,11 @@ func NewWithConfig(config Config) (echo.MiddlewareFunc, error) {
 		return nil, err
 	}
 
+	forwardingHeaders := []string{echo.HeaderXForwardedFor, echo.HeaderXRealIP}
+	if header := http.CanonicalHeaderKey(strings.TrimSpace(config.Header)); len(header) != 0 && !slices.Contains(forwardingHeaders, header) {
+		forwardingHeaders = append(forwardingHeaders, header)
+	}
+
 	logger := config.Logger
 	if logger == nil {
 		logger = log.New("")
@@ -67,7 +79,7 @@ func NewWithConfig(config Config) (echo.MiddlewareFunc, error) {
 			req := c.Request()
 
 			headers := []string{}
-			for _, header := range []string{echo.HeaderXForwardedFor, echo.HeaderXRealIP} {
+			for _, header := range forwardingHeaders {
 				if len(strings.TrimSpace(strings.Join(req.Header.Values(header), ""))) != 0 {
 					headers = append(headers, header)
 				}

@@ -13,14 +13,19 @@ import (
 // NewExtractor returns the function that determines the address of a client. Without trusted
 // proxies it's the address of the connection, because any client can set forwarding headers.
 //
-// With trusted proxies, the forwarding headers are only used for connections from one of the
-// trusted proxies. The X-Forwarded-For header is read from right to left, skipping the addresses
-// of trusted proxies. The first address that isn't trusted is the client. Without an
-// X-Forwarded-For header, the X-Real-IP header is used.
+// With trusted proxies, the client address is taken from the given header, but only for
+// connections from one of the trusted proxies. Only this header is used, because a proxy
+// usually controls only the header it sets itself, and passes on other headers from the
+// client. An empty header means X-Forwarded-For.
+//
+// The X-Forwarded-For header is read from right to left, skipping the addresses of trusted
+// proxies. The first address that isn't trusted is the client. Any other header, e.g.
+// X-Real-IP, must contain exactly one address. If the header is missing or can't be read,
+// the client address is the address of the connection.
 //
 // Loopback, link-local or private addresses are not trusted by default, because clients
 // can connect from such networks as well. A proxy on the same host needs 127.0.0.1/32 or ::1/128.
-func NewExtractor(trustedProxies []string) (echo.IPExtractor, error) {
+func NewExtractor(trustedProxies []string, header string) (echo.IPExtractor, error) {
 	direct := echo.ExtractIPDirect()
 
 	if len(trustedProxies) == 0 {
@@ -32,6 +37,11 @@ func NewExtractor(trustedProxies []string) (echo.IPExtractor, error) {
 		return nil, err
 	}
 
+	header = http.CanonicalHeaderKey(strings.TrimSpace(header))
+	if len(header) == 0 {
+		header = echo.HeaderXForwardedFor
+	}
+
 	return func(req *http.Request) string {
 		peer := direct(req)
 
@@ -40,36 +50,43 @@ func NewExtractor(trustedProxies []string) (echo.IPExtractor, error) {
 			return peer
 		}
 
-		if values := req.Header.Values(echo.HeaderXForwardedFor); len(values) != 0 {
-			hops := strings.Split(strings.Join(values, ","), ",")
-
-			// The address of the last hop that has been checked. It's returned if
-			// all hops are trusted or the next hop can't be parsed.
-			client := peerIP.String()
-
-			for i := len(hops) - 1; i >= 0; i-- {
-				ip := parseForwardedIP(hops[i])
-				if ip == nil {
-					return client
-				}
-
-				client = ip.String()
-
-				if !isTrusted(ip) {
-					return client
-				}
-			}
-
-			return client
+		values := req.Header.Values(header)
+		if len(values) == 0 {
+			return peerIP.String()
 		}
 
-		if value := req.Header.Get(echo.HeaderXRealIP); len(value) != 0 {
-			if ip := parseForwardedIP(value); ip != nil {
+		if header != echo.HeaderXForwardedFor {
+			if len(values) != 1 || strings.Contains(values[0], ",") {
+				return peerIP.String()
+			}
+
+			if ip := parseForwardedIP(values[0]); ip != nil {
 				return ip.String()
 			}
+
+			return peerIP.String()
 		}
 
-		return peerIP.String()
+		hops := strings.Split(strings.Join(values, ","), ",")
+
+		// The address of the last hop that has been checked. It's returned if
+		// all hops are trusted or the next hop can't be parsed.
+		client := peerIP.String()
+
+		for i := len(hops) - 1; i >= 0; i-- {
+			ip := parseForwardedIP(hops[i])
+			if ip == nil {
+				return client
+			}
+
+			client = ip.String()
+
+			if !isTrusted(ip) {
+				return client
+			}
+		}
+
+		return client
 	}, nil
 }
 

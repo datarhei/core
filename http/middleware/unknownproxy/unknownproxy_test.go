@@ -118,3 +118,50 @@ func TestUnknownProxyNotMarked(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	router.ServeHTTP(httptest.NewRecorder(), req)
 }
+
+func TestUnknownProxyCustomHeader(t *testing.T) {
+	buffer := log.NewBufferWriter(log.Ldebug, 100)
+
+	mw, err := NewWithConfig(Config{
+		Header: "cf-connecting-ip",
+		Logger: log.New("HTTP").WithOutput(buffer),
+	})
+	require.NoError(t, err)
+
+	router := echo.New()
+	router.Use(mw)
+	router.GET("/", func(c echo.Context) error {
+		if Marked(c) {
+			return c.String(http.StatusOK, "marked")
+		}
+
+		return c.String(http.StatusOK, "")
+	})
+
+	require.True(t, unknownProxyRequest(router, "127.0.0.1:1234", map[string]string{"CF-Connecting-IP": "203.0.113.7"}))
+	require.True(t, unknownProxyRequest(router, "127.0.0.1:1234", map[string]string{"X-Real-IP": "203.0.113.7"}))
+	require.False(t, unknownProxyRequest(router, "127.0.0.1:1234", map[string]string{"True-Client-IP": "203.0.113.7"}))
+
+	w := warnings(buffer)
+	require.Equal(t, 1, len(w))
+	require.Equal(t, []string{"Cf-Connecting-Ip"}, w[0].Data["headers"])
+}
+
+func TestUnknownProxySkipper(t *testing.T) {
+	mw, err := NewWithConfig(Config{
+		Skipper: func(c echo.Context) bool { return true },
+	})
+	require.NoError(t, err)
+
+	router := echo.New()
+	router.Use(mw)
+	router.GET("/", func(c echo.Context) error {
+		if Marked(c) {
+			return c.String(http.StatusOK, "marked")
+		}
+
+		return c.String(http.StatusOK, "")
+	})
+
+	require.False(t, unknownProxyRequest(router, "127.0.0.1:1234", map[string]string{"X-Forwarded-For": "203.0.113.7"}))
+}

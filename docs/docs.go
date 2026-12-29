@@ -8524,6 +8524,9 @@ const docTemplate = `{
                             "items": {
                                 "type": "string"
                             }
+                        },
+                        "trusted_proxies_header": {
+                            "type": "string"
                         }
                     }
                 },
@@ -11550,6 +11553,9 @@ const docTemplate = `{
                             "items": {
                                 "type": "string"
                             }
+                        },
+                        "trusted_proxies_header": {
+                            "type": "string"
                         }
                     }
                 },

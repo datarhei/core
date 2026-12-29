@@ -1540,18 +1540,19 @@ func (a *api) start(ctx context.Context) error {
 	}
 
 	serverConfig := http.Config{
-		Logger:         a.log.logger.main,
-		LogBuffer:      a.log.buffer,
-		LogEvents:      a.log.events,
-		Restream:       a.restream,
-		Metrics:        a.metrics,
-		Prometheus:     a.prom,
-		MimeTypesFile:  cfg.Storage.MimeTypesFile,
-		MimeTypes:      cfg.Storage.MimeTypes,
-		Filesystems:    httpfilesystems,
-		IPLimiter:      iplimiter,
-		TrustedProxies: cfg.API.TrustedProxies,
-		Profiling:      cfg.Debug.Profiling,
+		Logger:               a.log.logger.main,
+		LogBuffer:            a.log.buffer,
+		LogEvents:            a.log.events,
+		Restream:             a.restream,
+		Metrics:              a.metrics,
+		Prometheus:           a.prom,
+		MimeTypesFile:        cfg.Storage.MimeTypesFile,
+		MimeTypes:            cfg.Storage.MimeTypes,
+		Filesystems:          httpfilesystems,
+		IPLimiter:            iplimiter,
+		TrustedProxies:       cfg.API.TrustedProxies,
+		TrustedProxiesHeader: cfg.API.TrustedProxiesHeader,
+		Profiling:            cfg.Debug.Profiling,
 		Cors: http.CorsConfig{
 			Origins: cfg.Storage.CORS.Origins,
 		},
@@ -1595,7 +1596,10 @@ func (a *api) start(ctx context.Context) error {
 	}
 
 	if len(cfg.API.TrustedProxies) != 0 {
-		a.log.logger.main.Info().WithField("ranges", cfg.API.TrustedProxies).Log("Taking client addresses from the forwarding headers of trusted proxies")
+		a.log.logger.main.Info().WithFields(log.Fields{
+			"ranges": cfg.API.TrustedProxies,
+			"header": cfg.API.TrustedProxiesHeader,
+		}).Log("Taking client addresses from a forwarding header of trusted proxies")
 	}
 
 	mainserverhandler, err := http.NewServer(serverConfig)

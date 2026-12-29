@@ -89,29 +89,32 @@ import (
 var ListenAndServe = http.ListenAndServe
 
 type Config struct {
-	Logger           log.Logger
-	LogBuffer        log.BufferWriter
-	LogEvents        event.EventSource
-	Restream         restream.Restreamer
-	Metrics          monitor.HistoryReader
-	Prometheus       prometheus.Reader
-	MimeTypesFile    string
-	MimeTypes        map[string]string
-	Filesystems      []fs.FS
-	IPLimiter        net.IPLimitValidator
-	TrustedProxies   []string
-	Profiling        bool
-	Cors             CorsConfig
-	RTMP             rtmp.Server
-	RTMPHTTPFLVMount string
-	SRT              srt.Server
-	Config           cfgstore.Store
-	Cache            cache.Cacher
-	Sessions         session.RegistryReader
-	Router           router.Router
-	ReadOnly         bool
-	Cluster          cluster.Cluster
-	IAM              iam.IAM
+	Logger         log.Logger
+	LogBuffer      log.BufferWriter
+	LogEvents      event.EventSource
+	Restream       restream.Restreamer
+	Metrics        monitor.HistoryReader
+	Prometheus     prometheus.Reader
+	MimeTypesFile  string
+	MimeTypes      map[string]string
+	Filesystems    []fs.FS
+	IPLimiter      net.IPLimitValidator
+	TrustedProxies []string
+	// TrustedProxiesHeader is the header from which the client address is taken
+	// for connections from the trusted proxies. Empty means X-Forwarded-For.
+	TrustedProxiesHeader string
+	Profiling            bool
+	Cors                 CorsConfig
+	RTMP                 rtmp.Server
+	RTMPHTTPFLVMount     string
+	SRT                  srt.Server
+	Config               cfgstore.Store
+	Cache                cache.Cacher
+	Sessions             session.RegistryReader
+	Router               router.Router
+	ReadOnly             bool
+	Cluster              cluster.Cluster
+	IAM                  iam.IAM
 	// IAMSkipper tells whether IAM is skipped for a client. The address is empty if
 	// the client is unknown, e.g. because the request comes from a proxy on the same
 	// host that isn't a trusted proxy.
@@ -444,13 +447,14 @@ func NewServer(config Config) (serverhandler.Server, error) {
 	s.compress.mimetypes = config.Compress.MimeTypes
 	s.compress.minLength = config.Compress.MinLength
 
-	ipExtractor, err := clientip.NewExtractor(config.TrustedProxies)
+	ipExtractor, err := clientip.NewExtractor(config.TrustedProxies, config.TrustedProxiesHeader)
 	if err != nil {
 		return nil, err
 	}
 
 	unknownProxy, err := mwunknownproxy.NewWithConfig(mwunknownproxy.Config{
 		TrustedProxies: config.TrustedProxies,
+		Header:         config.TrustedProxiesHeader,
 		Logger:         s.logger,
 	})
 	if err != nil {

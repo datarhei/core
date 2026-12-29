@@ -386,6 +386,8 @@ definitions:
             items:
               type: string
             type: array
+          trusted_proxies_header:
+            type: string
         type: object
       cluster:
         properties:

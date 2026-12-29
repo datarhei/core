@@ -2311,6 +2311,9 @@ const docTemplateClusterAPI = `{
                             "items": {
                                 "type": "string"
                             }
+                        },
+                        "trusted_proxies_header": {
+                            "type": "string"
                         }
                     }
                 },

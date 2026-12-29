@@ -49,8 +49,9 @@ type Data struct {
 				Block []string `json:"block"`
 			} `json:"https"`
 		} `json:"access"`
-		TrustedProxies []string `json:"trusted_proxies"`
-		Auth           struct {
+		TrustedProxies       []string `json:"trusted_proxies"`
+		TrustedProxiesHeader string   `json:"trusted_proxies_header"`
+		Auth                 struct {
 			Enable           bool   `json:"enable"`
 			DisableLocalhost bool   `json:"disable_localhost"`
 			Username         string `json:"username"`
