@@ -27,7 +27,7 @@ func NewExtractor(trustedProxies []string) (echo.IPExtractor, error) {
 		return direct, nil
 	}
 
-	isTrusted, err := parseRanges(trustedProxies)
+	isTrusted, err := ParseRanges(trustedProxies)
 	if err != nil {
 		return nil, err
 	}
@@ -90,9 +90,9 @@ func parseForwardedIP(value string) net.IP {
 	return net.ParseIP(host)
 }
 
-// parseRanges parses the ranges of the trusted proxies and returns a function
-// that tells whether an address is in one of them.
-func parseRanges(trustedProxies []string) (func(ip net.IP) bool, error) {
+// ParseRanges parses the ranges of the trusted proxies in CIDR notation and returns
+// a function that tells whether an address is in one of them.
+func ParseRanges(trustedProxies []string) (func(ip net.IP) bool, error) {
 	trusted := []*net.IPNet{}
 
 	for _, cidr := range trustedProxies {

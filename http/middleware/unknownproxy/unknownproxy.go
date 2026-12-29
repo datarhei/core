@@ -1,4 +1,6 @@
-package clientip
+// Package unknownproxy marks requests that probably come through a proxy on the same
+// host that isn't a trusted proxy.
+package unknownproxy
 
 import (
 	"net"
@@ -6,18 +8,23 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/datarhei/core/v16/http/clientip"
 	"github.com/datarhei/core/v16/log"
 
 	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 )
 
-const unknownProxyKey = "clientip.unknownproxy"
+const markKey = "unknownproxy.marked"
 
-// unknownProxyWarnInterval is the minimum time between two warnings about requests
+// warnInterval is the minimum time between two warnings about requests
 // from an unknown proxy.
-const unknownProxyWarnInterval = time.Minute
+const warnInterval = time.Minute
 
-type UnknownProxyConfig struct {
+type Config struct {
+	// Skipper defines a function to skip middleware.
+	Skipper middleware.Skipper
+
 	// TrustedProxies are the address ranges of trusted proxies in CIDR notation.
 	TrustedProxies []string
 
@@ -25,17 +32,21 @@ type UnknownProxyConfig struct {
 	Logger log.Logger
 }
 
-// NewUnknownProxyMiddleware returns a middleware that marks requests that probably come
+// NewWithConfig returns a middleware that marks requests that probably come
 // from a proxy on the same host that isn't a trusted proxy: the request comes from a
 // loopback address that isn't trusted, and it has a X-Forwarded-For or X-Real-IP header.
 // The address of such a request is the address of the proxy, so it must not count as
-// localhost. Use FromUnknownProxy to check for the mark. A warning is logged at most
+// localhost. Use Marked to check for the mark. A warning is logged at most
 // once per minute.
 //
 // Requests from other addresses aren't marked, because only localhost has a meaning,
 // and the address of a proxy on another host isn't localhost.
-func NewUnknownProxyMiddleware(config UnknownProxyConfig) (echo.MiddlewareFunc, error) {
-	isTrusted, err := parseRanges(config.TrustedProxies)
+func NewWithConfig(config Config) (echo.MiddlewareFunc, error) {
+	if config.Skipper == nil {
+		config.Skipper = middleware.DefaultSkipper
+	}
+
+	isTrusted, err := clientip.ParseRanges(config.TrustedProxies)
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +60,10 @@ func NewUnknownProxyMiddleware(config UnknownProxyConfig) (echo.MiddlewareFunc, 
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
+			if config.Skipper(c) {
+				return next(c)
+			}
+
 			req := c.Request()
 
 			headers := []string{}
@@ -67,11 +82,11 @@ func NewUnknownProxyMiddleware(config UnknownProxyConfig) (echo.MiddlewareFunc, 
 				return next(c)
 			}
 
-			c.Set(unknownProxyKey, true)
+			c.Set(markKey, true)
 
 			now := time.Now().UnixNano()
 			last := lastWarning.Load()
-			if now-last >= int64(unknownProxyWarnInterval) && lastWarning.CompareAndSwap(last, now) {
+			if now-last >= int64(warnInterval) && lastWarning.CompareAndSwap(last, now) {
 				logger.Warn().WithFields(log.Fields{
 					"client":  peer.String(),
 					"headers": headers,
@@ -83,11 +98,10 @@ func NewUnknownProxyMiddleware(config UnknownProxyConfig) (echo.MiddlewareFunc, 
 	}, nil
 }
 
-// FromUnknownProxy returns whether the request has been marked by the middleware from
-// NewUnknownProxyMiddleware, i.e. whether it probably comes from a proxy on the same host
-// that isn't trusted.
-func FromUnknownProxy(c echo.Context) bool {
-	marked, ok := c.Get(unknownProxyKey).(bool)
+// Marked returns whether the request has been marked by the middleware, i.e. whether
+// it probably comes from a proxy on the same host that isn't trusted.
+func Marked(c echo.Context) bool {
+	marked, ok := c.Get(markKey).(bool)
 
 	return ok && marked
 }
