@@ -437,7 +437,8 @@ func NewServer(config Config) (serverhandler.Server, error) {
 	s.router.JSONSerializer = &GoJSONSerializer{}
 	s.router.HTTPErrorHandler = errorhandler.HTTPErrorHandler
 	s.router.Validator = validator.New()
-	//s.router.IPExtractor = echo.ExtractIPDirect()
+	// Forwarding headers come from the client, unless they are set by a trusted proxy
+	s.router.IPExtractor = echo.ExtractIPDirect()
 	s.router.Use(s.middleware.log)
 	s.router.Use(s.middleware.autohead)
 	s.router.Use(newRecoverMiddleware(s.logger))
