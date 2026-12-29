@@ -489,7 +489,7 @@ definitions:
         type: string
     type: object
   api.LogEvent:
-    additionalProperties: true
+    additionalProperties: {}
     type: object
   api.Login:
     properties:
@@ -994,11 +994,13 @@ definitions:
         type: object
       publisher:
         additionalProperties:
+          format: int32
           type: integer
         type: object
       subscriber:
         additionalProperties:
           items:
+            format: int32
             type: integer
           type: array
         type: object

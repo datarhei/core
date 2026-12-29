@@ -2728,7 +2728,7 @@
         },
         "api.LogEvent": {
             "type": "object",
-            "additionalProperties": true
+            "additionalProperties": {}
         },
         "api.Login": {
             "type": "object",
@@ -3466,7 +3466,8 @@
                 "publisher": {
                     "type": "object",
                     "additionalProperties": {
-                        "type": "integer"
+                        "type": "integer",
+                        "format": "int32"
                     }
                 },
                 "subscriber": {
@@ -3474,7 +3475,8 @@
                     "additionalProperties": {
                         "type": "array",
                         "items": {
-                            "type": "integer"
+                            "type": "integer",
+                            "format": "int32"
                         }
                     }
                 }
