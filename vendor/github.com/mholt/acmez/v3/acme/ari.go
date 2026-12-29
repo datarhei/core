@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -139,9 +140,19 @@ func (c *Client) GetRenewalInfo(ctx context.Context, leafCert *x509.Certificate)
 		return RenewalInfo{}, err
 	}
 
+	// The certificate ID is a path component, even when the directory
+	// advertises a renewalInfo URL with a query string (RFC 9773 §4.1).
+	endpoint, err := url.JoinPath(c.dir.RenewalInfo, certID)
+	if err != nil {
+		return RenewalInfo{}, fmt.Errorf("building ARI endpoint: %w", err)
+	}
+
+	const maxAttempts = 3
+
 	var ari RenewalInfo
 	var resp *http.Response
-	for i := 0; i < 3; i++ {
+	var haveWindow bool
+	for i := 0; i < maxAttempts; i++ {
 		// backoff between retries; the if is probably not needed, but just for "properness"...
 		if i > 0 {
 			select {
@@ -151,7 +162,7 @@ func (c *Client) GetRenewalInfo(ctx context.Context, leafCert *x509.Certificate)
 			}
 		}
 
-		resp, err = c.httpReq(ctx, http.MethodGet, c.ariEndpoint(certID), nil, &ari)
+		resp, err = c.httpReq(ctx, http.MethodGet, endpoint, nil, &ari)
 		if err != nil {
 			if c.Logger != nil {
 				c.Logger.LogAttrs(ctx, slog.LevelWarn, "error getting ARI response",
@@ -184,10 +195,21 @@ func (c *Client) GetRenewalInfo(ctx context.Context, leafCert *x509.Certificate)
 
 		// valid ARI window
 		ari.UniqueIdentifier = certID
+		haveWindow = true
 		break
 	}
 	if err != nil || resp == nil {
 		return RenewalInfo{}, fmt.Errorf("could not get a valid ARI response; last error: %v", err)
+	}
+	// Every attempt answered, but none with a window this client will use.
+	// Returning the last one would hand the caller the very window the loop
+	// above spent all its attempts rejecting, and without a UniqueIdentifier,
+	// since only the accepting path stamps one. Per §4.2 the remedy for a
+	// malformed window is for the client to fall back to its own schedule,
+	// which is what an error lets the caller do.
+	if !haveWindow {
+		return RenewalInfo{}, fmt.Errorf("server did not return a usable ARI window in %d attempts; last window: %s to %s",
+			maxAttempts, ari.SuggestedWindow.Start, ari.SuggestedWindow.End)
 	}
 
 	// "The server SHOULD include a Retry-After header indicating the polling
@@ -231,15 +253,6 @@ func (c *Client) GetRenewalInfo(ctx context.Context, leafCert *x509.Certificate)
 	}
 
 	return ari, nil
-}
-
-// ariEndpoint returns the ARI endpoint URI for certificate with the
-// given ARI certificate ID, according to the configured CA's directory.
-func (c *Client) ariEndpoint(ariCertID string) string {
-	if c.dir.RenewalInfo == "" || ariCertID == "" {
-		return ""
-	}
-	return c.dir.RenewalInfo + "/" + ariCertID
 }
 
 // ARIUniqueIdentifier returns the unique identifier for the certificate

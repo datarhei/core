@@ -5,7 +5,7 @@
 <!-- Badges: release & docker images  -->
 <!-- Badges: code quality  -->
 <!-- Badges: license & compliance -->
-[![Release][release-badge]][release-url] [![Go Report Card][gocard-badge]][gocard-url] [![CodeFactor Grade][codefactor-badge]][codefactor-url] [![License][license-badge]][license-url]
+[![Release][release-badge]][release-url] [![CodeFactor Grade][codefactor-badge]][codefactor-url] [![License][license-badge]][license-url]
 <!-- Badges: documentation & support -->
 <!-- Badges: others & stats -->
 [![GoDoc][godoc-badge]][godoc-url] [![Discord Channel][discord-badge]][discord-url] [![go version][goversion-badge]][goversion-url] ![Top language][top-badge] ![Commits since latest release][commits-badge]
@@ -16,25 +16,24 @@ An implementation of JSON Pointer for golang, which supports go `struct`.
 
 ## Announcements
 
-* **2026-04-15** : added support for trailing "-" for arrays (v0.23.0)
-  * this brings full support of [RFC6901][RFC6901]
-  * this is supported for types relying on the reflection-based implemented
-  * API semantics remain essentially unaltered. Exception: `Pointer.Set(document any,value any) (document any, err error)` 
-    can only perform a best-effort to mutate the input document in place. In the case of adding elements to an array with a
-    trailing "-", either pass a mutable array (`*[]T`) as the input document, or use the returned updated document instead.
-  * types that implement the `JSONSetable` interface may not implement the mutation implied by the trailing "-"
+* **2026-12-27** : landing v1.0.5
 
-* **2026-04-15** : added support for optional alternate JSON name providers
-  * for struct support the defaults might not suit all situations: there are known limitations
-    when it comes to handle untagged fields or embedded types.
-  * the default name provider in use is not fully aligned with go JSON stdlib
-  * exposed an option (or global setting) to change the provider that resolves a struct into json keys
-  * the default behavior is not altered
-  * a new alternate name provider is added (imported from `go-openapi/swag/jsonname`), aligned with JSON stdlib behavior
+* Notable changes in 2026:
+  * stricter validation (invalid escapes, invalid item indices)
+  * reinsourced external dependency to swag (v0.24.0)
+  * added support for trailing "-" for arrays (v0.23.0)
+  * full support of [RFC6901][RFC6901], including the mutation with a trailing "-"
+  * added support for optional alternate JSON name providers (provide alternative that is more aligned with JSON stdlib)
 
 ## Status
 
 API is stable and feature-complete.
+
+The project continues to receive regular updates, bug fixes and hygiene maintenance (CI, linting, etc).
+
+See the activity of all go-openapi projects at a glance [here][dashboard-url].
+
+Monitor all security fixes and releases at a glance [there][security-url].
 
 ## Import this library in your project
 
@@ -143,8 +142,6 @@ Maintainers can cut a new release by either:
 [release-badge]: https://badge.fury.io/gh/go-openapi%2Fjsonpointer.svg
 [release-url]: https://badge.fury.io/gh/go-openapi%2Fjsonpointer
 <!-- Badges: code quality  -->
-[gocard-badge]: https://goreportcard.com/badge/github.com/go-openapi/jsonpointer
-[gocard-url]: https://goreportcard.com/report/github.com/go-openapi/jsonpointer
 [codefactor-badge]: https://img.shields.io/codefactor/grade/github/go-openapi/jsonpointer
 [codefactor-url]: https://www.codefactor.io/repository/github/go-openapi/jsonpointer
 <!-- Badges: documentation & support -->
@@ -166,3 +163,5 @@ Maintainers can cut a new release by either:
 [contributing-doc-site]: https://go-openapi.github.io/doc-site/contributing/contributing/index.html
 [maintainers-doc-site]: https://go-openapi.github.io/doc-site/maintainers/index.html
 [style-doc-site]: https://go-openapi.github.io/doc-site/contributing/style/index.html
+[dashboard-url]: https://go-openapi.github.io/doc-site/dashboard
+[security-url]: https://go-openapi.github.io/doc-site/security

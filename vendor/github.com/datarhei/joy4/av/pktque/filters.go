@@ -2,7 +2,6 @@
 package pktque
 
 import (
-	"math"
 	"time"
 
 	"github.com/datarhei/joy4/av"
@@ -42,11 +41,15 @@ func (self FilterDemuxer) ReadPacket() (pkt av.Packet, err error) {
 		if self.streams, err = self.Demuxer.Streams(); err != nil {
 			return
 		}
+		// the first video and audio stream, e.g. the default tracks of a multitrack stream (E-RTMP v2)
+		videoFound, audioFound := false, false
 		for i, stream := range self.streams {
-			if stream.Type().IsVideo() {
+			if stream.Type().IsVideo() && !videoFound {
 				self.videoidx = i
-			} else if stream.Type().IsAudio() {
+				videoFound = true
+			} else if stream.Type().IsAudio() && !audioFound {
 				self.audioidx = i
+				audioFound = true
 			}
 		}
 	}
@@ -68,15 +71,35 @@ func (self FilterDemuxer) ReadPacket() (pkt av.Packet, err error) {
 }
 
 // Drop packets until first video key frame arrived.
+// WaitKeyFrame drops the packets before the first key frame of the first video stream. After it, the packets
+// of each other video stream (e.g. the tracks of an E-RTMP v2 multitrack stream) are dropped until the first
+// key frame of that stream, because their key frames are not necessarily at the same time.
 type WaitKeyFrame struct {
 	ok bool
+	// the video streams that had their first key frame
+	started map[int8]bool
 }
 
 func (self *WaitKeyFrame) ModifyPacket(pkt *av.Packet, streams []av.CodecData, videoidx int, audioidx int) (drop bool, err error) {
-	if !self.ok && pkt.Idx == int8(videoidx) && pkt.IsKeyFrame {
+	if !self.ok {
+		if pkt.Idx != int8(videoidx) || !pkt.IsKeyFrame {
+			drop = true
+			return
+		}
 		self.ok = true
 	}
-	drop = !self.ok
+
+	if pkt.Idx >= 0 && int(pkt.Idx) < len(streams) && streams[pkt.Idx].Type().IsVideo() && !self.started[pkt.Idx] {
+		if !pkt.IsKeyFrame {
+			drop = true
+			return
+		}
+		if self.started == nil {
+			self.started = map[int8]bool{}
+		}
+		self.started[pkt.Idx] = true
+	}
+
 	return
 }
 
@@ -173,20 +196,20 @@ func (self *AVSync) check(i int) (start int64, end int64, correctable bool, corr
 
 // Make packets reading speed as same as walltime, effect like ffmpeg -re option.
 type Walltime struct {
+	started   bool
+	start     time.Time
 	firsttime int64
 }
 
 func (self *Walltime) ModifyPacket(pkt *av.Packet, streams []av.CodecData, videoidx int, audioidx int) (drop bool, err error) {
-	if pkt.Idx == 0 {
-		now := time.Now().Unix() * 1000
-		if self.firsttime == math.MinInt64 {
-			self.firsttime = now
-		}
-		pkttime := self.firsttime + pkt.Time
-		delta := pkttime - now
-		if delta > 0 {
-			time.Sleep(time.Duration(delta) * time.Millisecond)
-		}
+	if !self.started {
+		self.started = true
+		self.start = time.Now()
+		self.firsttime = pkt.Time
+	}
+	delta := time.Duration(pkt.Time-self.firsttime)*time.Millisecond - time.Since(self.start)
+	if delta > 0 {
+		time.Sleep(delta)
 	}
 	return
 }

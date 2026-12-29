@@ -120,11 +120,21 @@ var (
 	VP9        = MakeVideoCodecType(avCodecTypeMagic + 3)
 	AV1        = MakeVideoCodecType(avCodecTypeMagic + 4)
 	VVC        = MakeVideoCodecType(avCodecTypeMagic + 5)
+	H263       = MakeVideoCodecType(avCodecTypeMagic + 6)  // Sorenson H.263 (Sorenson Spark)
+	FLASHSV    = MakeVideoCodecType(avCodecTypeMagic + 7)  // Screen video
+	FLASHSV2   = MakeVideoCodecType(avCodecTypeMagic + 8)  // Screen video v2
+	VP6        = MakeVideoCodecType(avCodecTypeMagic + 9)  // On2 VP6
+	VP6A       = MakeVideoCodecType(avCodecTypeMagic + 10) // On2 VP6 with alpha
 	AAC        = MakeAudioCodecType(avCodecTypeMagic + 1)
 	PCM_MULAW  = MakeAudioCodecType(avCodecTypeMagic + 2)
 	PCM_ALAW   = MakeAudioCodecType(avCodecTypeMagic + 3)
 	SPEEX      = MakeAudioCodecType(avCodecTypeMagic + 4)
 	NELLYMOSER = MakeAudioCodecType(avCodecTypeMagic + 5)
+	OPUS       = MakeAudioCodecType(avCodecTypeMagic + 6)
+	FLAC       = MakeAudioCodecType(avCodecTypeMagic + 7)
+	AC3        = MakeAudioCodecType(avCodecTypeMagic + 8)
+	EAC3       = MakeAudioCodecType(avCodecTypeMagic + 9)
+	MP3        = MakeAudioCodecType(avCodecTypeMagic + 10)
 )
 
 const codecTypeAudioBit = 0x1
@@ -142,6 +152,16 @@ func (c CodecType) String() string {
 		return "AV1"
 	case VVC:
 		return "VVC"
+	case H263:
+		return "H263"
+	case FLASHSV:
+		return "FLASHSV"
+	case FLASHSV2:
+		return "FLASHSV2"
+	case VP6:
+		return "VP6"
+	case VP6A:
+		return "VP6A"
 	case AAC:
 		return "AAC"
 	case PCM_MULAW:
@@ -152,6 +172,16 @@ func (c CodecType) String() string {
 		return "SPEEX"
 	case NELLYMOSER:
 		return "NELLYMOSER"
+	case OPUS:
+		return "OPUS"
+	case FLAC:
+		return "FLAC"
+	case AC3:
+		return "AC3"
+	case EAC3:
+		return "EAC3"
+	case MP3:
+		return "MP3"
 	}
 	return ""
 }

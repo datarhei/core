@@ -1,4 +1,4 @@
-// -build windows
+//go:build windows
 
 // SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
@@ -25,7 +25,6 @@ func absPath(in string) string {
 
 	anchored, err := filepath.Abs(in)
 	if err != nil {
-		specLogger.Printf("warning: could not resolve current working directory: %v", err)
 		return in
 	}
 
@@ -56,7 +55,6 @@ func repairURI(in string) (*url.URL, string) {
 
 	// attempt the repair, stripping the scheme should be sufficient
 	u, _ := parseURL(strings.TrimPrefix(in, prefix))
-	debugLog("repaired URI: original: %q, repaired: %q", in, u.String())
 
 	return u, u.String()
 }

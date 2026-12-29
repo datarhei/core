@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"go/types"
 	"os"
+	"slices"
 	"sort"
 	"strings"
-	"text/template"
 
 	"github.com/vektah/gqlparser/v2/ast"
 
@@ -57,6 +57,9 @@ type Object struct {
 	Name        string
 	Fields      []*Field
 	Implements  []string
+	// Implementations holds Implements with their getters; set after the
+	// build hook runs.
+	Implementations []*Implementation
 }
 
 type Field struct {
@@ -102,6 +105,26 @@ func (m *Plugin) Name() string {
 	return "modelgen"
 }
 
+// schemaTypesSorted returns schema.Types in a deterministic, name-sorted order.
+// Ranging over the map directly is iteration-order dependent, which makes
+// conflict-resolved Go model names unstable between runs: GraphQL types such as
+// FooBar and Foo_Bar both map to the Go name "FooBar", and whichever is visited
+// first keeps the unsuffixed name while the other becomes "FooBar0" (see
+// goModelName in codegen/templates).
+func schemaTypesSorted(schema *ast.Schema) []*ast.Definition {
+	names := make([]string, 0, len(schema.Types))
+	for name := range schema.Types {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	sorted := make([]*ast.Definition, 0, len(names))
+	for _, name := range names {
+		sorted = append(sorted, schema.Types[name])
+	}
+	return sorted
+}
+
 func (m *Plugin) MutateConfig(cfg *config.Config) error {
 	b := &ModelBuild{
 		PackageName: cfg.Model.Package,
@@ -128,7 +151,7 @@ func (m *Plugin) MutateConfig(cfg *config.Config) error {
 		}
 	}
 
-	for _, schemaType := range cfg.Schema.Types {
+	for _, schemaType := range schemaTypesSorted(cfg.Schema) {
 		userDefined := cfg.Models.UserDefined(schemaType.Name)
 		switch schemaType.Kind {
 		case ast.Interface, ast.Union:
@@ -142,7 +165,7 @@ func (m *Plugin) MutateConfig(cfg *config.Config) error {
 		}
 	}
 
-	for _, schemaType := range cfg.Schema.Types {
+	for _, schemaType := range schemaTypesSorted(cfg.Schema) {
 		if cfg.Models.UserDefined(schemaType.Name) {
 			continue
 		}
@@ -223,92 +246,22 @@ func (m *Plugin) MutateConfig(cfg *config.Config) error {
 	if m.MutateHook != nil {
 		b = m.MutateHook(b)
 	}
-
-	getInterfaceByName := func(name string) *Interface {
-		// Allow looking up interfaces, so template can generate getters for each field
-		for _, i := range b.Interfaces {
-			if i.Name == name {
-				return i
-			}
-		}
-
-		return nil
+	impls, getterErrs := implementations(b)
+	for model, modelImpls := range impls {
+		model.Implementations = modelImpls
 	}
-	gettersGenerated := make(map[string]map[string]struct{})
-	generateGetter := func(model *Object, field *Field) string {
-		if model == nil || field == nil {
-			return ""
+	// A custom template may declare other members than these checks know.
+	if cfg.Model.ModelTemplate == "" {
+		// Names first: a clash inside an interface explains the getter errors
+		// it causes in its implementations.
+		if err := checkGoNames(b); err != nil {
+			return err
 		}
-
-		// Let templates check if a given getter has been generated already
-		typeGetters, exists := gettersGenerated[model.Name]
-		if !exists {
-			typeGetters = make(map[string]struct{})
-			gettersGenerated[model.Name] = typeGetters
+		if len(getterErrs) > 0 {
+			return getterErrs[0]
 		}
-
-		_, exists = typeGetters[field.GoName]
-		typeGetters[field.GoName] = struct{}{}
-		if exists {
-			return ""
-		}
-
-		_, interfaceFieldTypeIsPointer := field.Type.(*types.Pointer)
-		var structFieldTypeIsPointer bool
-		for _, f := range model.Fields {
-			if f.GoName == field.GoName {
-				_, structFieldTypeIsPointer = f.Type.(*types.Pointer)
-				break
-			}
-		}
-		goType := templates.CurrentImports.LookupType(field.Type)
-		if strings.HasPrefix(goType, "[]") {
-			getter := fmt.Sprintf(
-				"func (this %s) Get%s() %s {\n",
-				templates.ToGoModelName(model.Name),
-				field.GoName,
-				goType,
-			)
-			getter += fmt.Sprintf("\tif this.%s == nil { return nil }\n", field.GoName)
-			getter += fmt.Sprintf(
-				"\tinterfaceSlice := make(%s, 0, len(this.%s))\n",
-				goType,
-				field.GoName,
-			)
-			getter += fmt.Sprintf(
-				"\tfor _, concrete := range this.%s { interfaceSlice = append(interfaceSlice, ",
-				field.GoName,
-			)
-			if interfaceFieldTypeIsPointer && !structFieldTypeIsPointer {
-				getter += "&"
-			} else if !interfaceFieldTypeIsPointer && structFieldTypeIsPointer {
-				getter += "*"
-			}
-			getter += "concrete) }\n"
-			getter += "\treturn interfaceSlice\n"
-			getter += "}"
-			return getter
-		}
-		getter := fmt.Sprintf(
-			"func (this %s) Get%s() %s { return ",
-			templates.ToGoModelName(model.Name),
-			field.GoName,
-			goType,
-		)
-
-		if interfaceFieldTypeIsPointer && !structFieldTypeIsPointer {
-			getter += "&"
-		} else if !interfaceFieldTypeIsPointer && structFieldTypeIsPointer {
-			getter += "*"
-		}
-
-		getter += fmt.Sprintf("this.%s }", field.GoName)
-		return getter
 	}
-	funcMap := template.FuncMap{
-		"getInterfaceByName": getInterfaceByName,
-		"generateGetter":     generateGetter,
-	}
+	funcMap := templateFuncs(b)
 	newModelTemplate := modelTemplate
 	if cfg.Model.ModelTemplate != "" {
 		newModelTemplate = readModelTemplate(cfg.Model.ModelTemplate)
@@ -677,8 +630,8 @@ func removeDuplicateTags(t string) string {
 	returnTags := ""
 
 	// iterate backwards through tags so appended goTag directives are prioritized
-	for i := len(tt) - 1; i >= 0; i-- {
-		ti := tt[i]
+	for _, v := range slices.Backward(tt) {
+		ti := v
 		// check if ti contains ":", and not contains any empty space. if not, tag is in wrong
 		// format
 		// correct example: json:"name"

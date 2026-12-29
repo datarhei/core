@@ -333,6 +333,7 @@ func NewServer(config Config) (Server, error) {
 	s.router = echo.New()
 	s.router.HTTPErrorHandler = errorhandler.HTTPErrorHandler
 	s.router.Validator = validator.New()
+	s.router.IPExtractor = echo.ExtractIPDirect()
 	s.router.Use(s.middleware.log)
 	s.router.Use(middleware.RecoverWithConfig(middleware.RecoverConfig{
 		LogErrorFunc: func(c echo.Context, err error, stack []byte) error {

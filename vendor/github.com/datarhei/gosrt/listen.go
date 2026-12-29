@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	srtnet "github.com/datarhei/gosrt/net"
@@ -124,12 +125,13 @@ type listener struct {
 
 	backlog     chan packet.Packet
 	conns       map[uint32]*srtConn
-	connsByPeer map[uint32]*srtConn
+	connsByPeer map[peerKey]*srtConn
 	lock        sync.RWMutex
 
 	start time.Time
 
-	rcvQueue chan packet.Packet
+	rcvQueue     chan packet.Packet
+	rcvQueueFull queueFullLog
 
 	sndMutex sync.Mutex
 	sndData  bytes.Buffer
@@ -175,7 +177,15 @@ func Listen(network, address string, config Config) (Listener, error) {
 	}
 
 	lc := net.ListenConfig{
-		Control: ListenControl(config),
+		Control: func(network, address string, c syscall.RawConn) error {
+			if err := ListenControl(config)(network, address, c); err != nil {
+				return err
+			}
+			if config.ListenerControl != nil {
+				return config.ListenerControl(network, address, c)
+			}
+			return nil
+		},
 	}
 
 	network = "udp"
@@ -185,16 +195,15 @@ func Listen(network, address string, config Config) (Listener, error) {
 		return nil, fmt.Errorf("listen: invalid address: %w", err)
 	}
 
+	// An IP address selects the network explicitly, because on macOS "udp" with e.g. 0.0.0.0:6000 listens on
+	// [::]:6000. A host name, or no host at all, is left to ListenPacket with "udp", which resolves the name.
 	if len(ip) != 0 {
-		addr, err := netip.ParseAddr(ip)
-		if err != nil {
-			return nil, fmt.Errorf("listen: invalid address: %w", err)
-		}
-
-		if addr.Is4() {
-			network = "udp4"
-		} else if addr.Is6() {
-			network = "udp6"
+		if addr, err := netip.ParseAddr(ip); err == nil {
+			if addr.Is4() {
+				network = "udp4"
+			} else if addr.Is6() {
+				network = "udp6"
+			}
 		}
 	}
 
@@ -205,6 +214,10 @@ func Listen(network, address string, config Config) (Listener, error) {
 
 	pc := lp.(*net.UDPConn)
 
+	setSocketBuffers(pc, config, func(message string) {
+		ln.log("listen", func() string { return message })
+	})
+
 	ln.addr = pc.LocalAddr()
 	if ln.addr == nil {
 		return nil, fmt.Errorf("listen: no local address")
@@ -213,7 +226,7 @@ func Listen(network, address string, config Config) (Listener, error) {
 	ln.pc = newPacketConn(pc)
 
 	ln.conns = make(map[uint32]*srtConn)
-	ln.connsByPeer = make(map[uint32]*srtConn)
+	ln.connsByPeer = make(map[peerKey]*srtConn)
 
 	ln.backlog = make(chan packet.Packet, 128)
 
@@ -235,7 +248,9 @@ func Listen(network, address string, config Config) (Listener, error) {
 	go ln.reader(readerCtx)
 
 	go func() {
-		buffer := make([]byte, config.MSS) // MTU size
+		// Large enough for any UDP datagram. On Windows, reading a datagram
+		// larger than the buffer fails with WSAEMSGSIZE.
+		buffer := make([]byte, 65536)
 
 		for {
 			if ln.isShutdown() {
@@ -259,6 +274,13 @@ func Listen(network, address string, config Config) (Listener, error) {
 				return
 			}
 
+			if n > int(config.MSS) {
+				ln.log("packet:recv:error", func() string {
+					return fmt.Sprintf("dropped a datagram of %d bytes from %s, larger than the MSS (%d bytes)", n, addr, config.MSS)
+				})
+				continue
+			}
+
 			p, err := packet.NewPacketFromData(addr, buffer[:n])
 			if err != nil {
 				continue
@@ -273,7 +295,7 @@ func Listen(network, address string, config Config) (Listener, error) {
 			select {
 			case ln.rcvQueue <- p:
 			default:
-				ln.log("listen", func() string { return "receive queue is full" })
+				ln.receiveQueueFull(p)
 			}
 		}
 	}()
@@ -356,7 +378,7 @@ func (ln *listener) error() error {
 func (ln *listener) handleShutdown(c *srtConn) {
 	ln.lock.Lock()
 	delete(ln.conns, c.socketId)
-	delete(ln.connsByPeer, c.peerSocketId)
+	delete(ln.connsByPeer, newPeerKey(c.remoteAddr, c.peerSocketId))
 	ln.lock.Unlock()
 }
 
@@ -378,7 +400,7 @@ func (ln *listener) Close() {
 			if conn == nil {
 				continue
 			}
-			conn.close()
+			conn.close(ErrClosed)
 		}
 		ln.lock.RUnlock()
 
@@ -469,11 +491,32 @@ func (ln *listener) send(p packet.Packet) {
 	ln.log("packet:send:dump", func() string { return p.Dump() })
 
 	// Write the packet's contents to the wire
-	ln.pc.writeToFrom(buffer, p.Header().Addr, p.Header().LocalAddr)
+	if err := ln.pc.writeToFrom(buffer, p.Header().Addr, p.Header().LocalAddr); err != nil {
+		// Previously discarded. A send that fails here is invisible on both
+		// sides: the peer simply never hears back, and the handshake times out
+		// with nothing logged to explain it.
+		ln.log("packet:send:error", func() string { return "writing packet to the wire failed: " + err.Error() })
+	}
 
 	if p.Header().IsControlPacket {
 		// Control packets can be decommissioned because they will not be sent again (data packets might be retransferred)
 		p.Decommission()
+	}
+}
+
+// receiveQueueFull drops a packet because the receive queue is full. It's counted on its connection, if there is
+// one, and logged at most every queueFullLogInterval.
+func (ln *listener) receiveQueueFull(p packet.Packet) {
+	ln.lock.RLock()
+	if conn := ln.conns[p.Header().DestinationSocketId]; conn != nil {
+		conn.pktRecvQueueFull.Add(1)
+	}
+	ln.lock.RUnlock()
+
+	p.Decommission()
+
+	if message := ln.rcvQueueFull.drop(time.Now(), fmt.Sprintf("receive queue is full (%d packets)", cap(ln.rcvQueue))); len(message) != 0 {
+		ln.log("listen", func() string { return message })
 	}
 }
 
@@ -483,4 +526,24 @@ func (ln *listener) log(topic string, message func() string) {
 	}
 
 	ln.config.Logger.Print(topic, 0, 2, message)
+}
+
+// peerKey identifies a caller by its remote address and its own (peer) socket ID.
+//
+// The peer socket ID alone is not unique: it is chosen by the caller, and two
+// independent callers (e.g. two devices running the same encoder app) can pick
+// the same value. Keying connsByPeer on the socket ID alone made the listener
+// treat the second caller's conclusion handshake as a duplicate of the first and
+// drop it silently for as long as the first connection was alive.
+type peerKey struct {
+	addr     string
+	socketId uint32
+}
+
+func newPeerKey(addr net.Addr, socketId uint32) peerKey {
+	k := peerKey{socketId: socketId}
+	if addr != nil {
+		k.addr = addr.String()
+	}
+	return k
 }

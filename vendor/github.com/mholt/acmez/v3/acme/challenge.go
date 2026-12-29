@@ -82,14 +82,21 @@ type Challenge struct {
 	// information to solve the DNS-01 challenge.
 	Identifier Identifier `json:"identifier,omitempty"`
 
+	// Wildcard is copied from the parent Authorization when the authorization
+	// is for a wildcard domain name (RFC 8555 §7.1.4).
+	Wildcard bool `json:"wildcard,omitempty"`
+
+	// SubdomainAuthAllowed is copied from the parent authorization (RFC 9444).
+	SubdomainAuthAllowed bool `json:"subdomainAuthAllowed,omitempty"`
+
 	// From header of email must match with the "from" field of challenge object
 	// as described in RFC8823 §3.1 - 2, added on 3-6.3.1
 	From string `json:"from,omitempty"`
 
 	// Payload contains a JSON-marshallable value that will be sent to the CA
 	// when responding to challenges. If not set, an empty JSON body "{}" will
-	// be included in the POST request. This field is applicable when responding
-	// to "device-attest-01" challenges.
+	// be included in the POST request. Used for device-attest-01 and for
+	// selecting an ancestor with [DNSPersist01Options].
 	Payload any `json:"-"`
 
 	// TkAuthType is the Authority Token Subtype as described in RFC9447 §3
@@ -97,6 +104,13 @@ type Challenge struct {
 	// and indicates the type of Authority token that will be used
 	// to validate the challenge.
 	TkAuthType string `json:"tkauth-type,omitempty"`
+
+	// IssuerDomainNames is a list of Issuer Domain Names provided by the CA
+	// in a dns-persist-01 challenge. The client selects one to use when
+	// constructing the persistent TXT record value.
+	// Each name is in A-label format, lowercase, without trailing dot.
+	// draft-ietf-acme-dns-persist-04 §3.1
+	IssuerDomainNames []string `json:"issuerDomainNames,omitempty"`
 }
 
 // HTTP01ResourcePath returns the URI path for solving the http-01 challenge.
@@ -181,7 +195,15 @@ func (c *Client) InitiateChallenge(ctx context.Context, account Account, challen
 	if challenge.Payload == nil {
 		challenge.Payload = struct{}{}
 	}
-	_, err := c.httpPostJWS(ctx, account.PrivateKey, account.Location, challenge.URL, challenge.Payload, &challenge)
+	payload := challenge.Payload
+	if challenge.Type == ChallengeTypeDNSPersist01 {
+		validated, err := challenge.dnsPersistPayload(c.dir.Meta)
+		if err != nil {
+			return challenge, err
+		}
+		payload = validated
+	}
+	_, err := c.httpPostJWS(ctx, account.PrivateKey, account.Location, challenge.URL, payload, &challenge)
 	return challenge, err
 }
 
@@ -194,4 +216,5 @@ const (
 	ChallengeTypeEmailReply00   = "email-reply-00"   // RFC 8823 §5.2
 	ChallengeTypeAuthorityToken = "tkauth-01"        // RFC 9447 §3 - ACME Authority Token challenge type
 	ChallengeTypeDNSAccount01   = "dns-account-01"   // draft-ietf-acme-dns-account-label-01 §5
+	ChallengeTypeDNSPersist01   = "dns-persist-01"   // draft-ietf-acme-dns-persist-04
 )

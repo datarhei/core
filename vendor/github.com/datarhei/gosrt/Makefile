@@ -9,7 +9,7 @@ test:
 
 ## fuzz: Run fuzz tests
 fuzz:
-	go test -fuzz=Fuzz -run=^Fuzz ./packet -fuzztime 30s
+	go test -fuzz=Fuzz -run=^Fuzz -fuzztime 30s
 
 ## vet: Analyze code for potential errors
 vet:
@@ -60,7 +60,7 @@ docker:
 
 ## logtopics: Extract all logging topics
 logtopics:
-	grep -ERho 'log\("([^"]+)' *.go | sed -E -e 's/log\("//' | sort -u
+	grep -ERho '(log|logger\.Print)\("([^"]+)' *.go | sed -E -e 's/^.*\("//' | sort -u
 
 .PHONY: help test fuzz vet fmt vendor commit coverage lint client server update logtopics
 

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package srt
 
@@ -62,4 +62,24 @@ func DialControl(config Config) func(network string, address string, c syscall.R
 		}
 		return opErr
 	}
+}
+
+// socketBufferSize returns the size of the socket's receive (SO_RCVBUF) or send buffer (SO_SNDBUF), as the OS
+// reports it. Linux reports twice the size that has been set, because it accounts for its overhead.
+func socketBufferSize(c syscall.RawConn, receive bool) (int, error) {
+	opt := syscall.SO_SNDBUF
+	if receive {
+		opt = syscall.SO_RCVBUF
+	}
+
+	var size int
+	var opErr error
+	err := c.Control(func(fd uintptr) {
+		size, opErr = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, opt)
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return size, opErr
 }

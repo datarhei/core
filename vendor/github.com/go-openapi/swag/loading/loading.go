@@ -4,23 +4,18 @@
 package loading
 
 import (
-	"context"
-	"embed"
-	"fmt"
 	"io"
-	"log"
-	"net/http"
-	"net/url"
-	"path"
-	"path/filepath"
-	"runtime"
-	"strings"
 )
 
-// LoadFromFileOrHTTP loads the bytes from a file or a remote http server based on the path passed in
+// LoadFromFileOrHTTP loads the bytes from a file or a remote http server based on the path passed in.
+//
+// Security: by default a local path is read with no confinement, so a caller-controlled path
+// (including a "file://" URI or an absolute path) may read any file the process can access.
+// When the path may derive from untrusted input, confine local loading with [WithRoot].
 func LoadFromFileOrHTTP(pth string, opts ...Option) ([]byte, error) {
-	o := optionsWithDefaults(opts)
-	return LoadStrategy(pth, o.ReadFileFunc(), loadHTTPBytes(opts...), opts...)(pth)
+	data, _, err := optionsWithDefaults(opts).load(pth)
+
+	return data, err
 }
 
 // LoadStrategy returns a loader function for a given path or URI.
@@ -54,107 +49,94 @@ func LoadFromFileOrHTTP(pth string, opts ...Option) ([]byte, error) {
 // - `file:///c:/folder/file` becomes `C:\folder\file`
 // - `file://c:/folder/file` is tolerated (without leading `/`) and becomes `c:\folder\file`
 func LoadStrategy(pth string, local, remote func(string) ([]byte, error), opts ...Option) func(string) ([]byte, error) {
-	if strings.HasPrefix(pth, "http") {
+	o := optionsWithDefaults(opts)
+	s := o.strategy(pth)
+	if s == strategyRemote {
 		return remote
 	}
-	o := optionsWithDefaults(opts)
-	_, isEmbedFS := o.fs.(embed.FS)
 
 	return func(p string) ([]byte, error) {
-		upth, err := url.PathUnescape(p)
+		name, err := s.localPath(p)
 		if err != nil {
 			return nil, err
 		}
 
-		cpth, hasPrefix := strings.CutPrefix(upth, "file://")
-		if !hasPrefix || isEmbedFS || runtime.GOOS != "windows" {
-			// crude processing: trim the file:// prefix. This leaves full URIs with a host with a (mostly) unexpected result
-			// regular file path provided: just normalize slashes
-			if isEmbedFS {
-				// on windows, we need to slash the path if FS is an embed FS.
-				return local(strings.TrimLeft(filepath.ToSlash(cpth), "./")) // remove invalid leading characters for embed FS
-			}
-
-			return local(filepath.FromSlash(cpth))
-		}
-
-		// windows-only pre-processing of file://... URIs, excluding embed.FS
-
-		// support for canonical file URIs on windows.
-		u, err := url.Parse(filepath.ToSlash(upth))
-		if err != nil {
-			return nil, err
-		}
-
-		if u.Host != "" {
-			// assume UNC name (volume share)
-			// NOTE: UNC port not yet supported
-
-			// when the "host" segment is a drive letter:
-			// file://C:/folder/... => C:\folder
-			upth = path.Clean(strings.Join([]string{u.Host, u.Path}, `/`))
-			if !strings.HasSuffix(u.Host, ":") && u.Host[0] != '.' {
-				// tolerance: if we have a leading dot, this can't be a host
-				// file://host/share/folder\... ==> \\host\share\path\folder
-				upth = "//" + upth
-			}
-		} else {
-			// no host, let's figure out if this is a drive letter
-			upth = strings.TrimPrefix(upth, `file://`)
-			first, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/")
-			if strings.HasSuffix(first, ":") {
-				// drive letter in the first segment:
-				// file:///c:/folder/... ==> strip the leading slash
-				upth = strings.TrimPrefix(upth, `/`)
-			}
-		}
-
-		return local(filepath.FromSlash(upth))
+		return local(name)
 	}
 }
 
-func loadHTTPBytes(opts ...Option) func(path string) ([]byte, error) {
+// ReaderFromFileOrHTTP opens a file or a remote document and returns a reader for its content.
+//
+// It accepts the same paths, URIs and options as [LoadFromFileOrHTTP], but does not read
+// the document in memory. Use it to decode a document as a stream, e.g. with [json.Decoder]:
+//
+//	rdr, err := loading.ReaderFromFileOrHTTP(pth)
+//	if err != nil {
+//		return err
+//	}
+//	defer rdr.Close()
+//
+//	err = json.NewDecoder(rdr).Decode(&doc)
+//
+// The caller must close the reader. Errors met before the content is available (a missing file,
+// an http status other than 200 OK, ...) are returned at once. Other errors come from Read.
+//
+// For a remote document, the timeout set with [WithTimeout] covers reading the body too.
+//
+// The reader returns the document as it is stored: use [JSONReader] to get JSON from a YAML document.
+//
+// Security: see [LoadFromFileOrHTTP].
+func ReaderFromFileOrHTTP(pth string, opts ...Option) (io.ReadCloser, error) {
 	o := optionsWithDefaults(opts)
-
-	return func(path string) ([]byte, error) {
-		client := o.client
-		timeoutCtx := context.Background()
-		var cancel func()
-
-		if o.httpTimeout > 0 {
-			timeoutCtx, cancel = context.WithTimeout(timeoutCtx, o.httpTimeout)
-			defer cancel()
-		}
-
-		req, err := http.NewRequestWithContext(timeoutCtx, http.MethodGet, path, nil)
-		if err != nil {
-			return nil, err
-		}
-
-		if o.basicAuthUsername != "" && o.basicAuthPassword != "" {
-			req.SetBasicAuth(o.basicAuthUsername, o.basicAuthPassword)
-		}
-
-		for key, val := range o.customHeaders {
-			req.Header.Set(key, val)
-		}
-
-		resp, err := client.Do(req)
-		defer func() {
-			if resp != nil {
-				if e := resp.Body.Close(); e != nil {
-					log.Println(e)
-				}
-			}
-		}()
-		if err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("could not access document at %q [%s]: %w", path, resp.Status, ErrLoader)
-		}
-
-		return io.ReadAll(resp.Body)
+	res, err := o.open(pth)
+	if err != nil {
+		return nil, err
 	}
+
+	return res.ReadCloser, nil
+}
+
+// open opens the document at pth for streaming.
+func (o options) open(pth string) (*resource, error) {
+	s := o.strategy(pth)
+	if s == strategyRemote {
+		return o.openRemote(pth)
+	}
+
+	name, err := s.localPath(pth)
+	if err != nil {
+		return nil, err
+	}
+
+	rdr, err := o.openLocal(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return &resource{ReadCloser: rdr}, nil
+}
+
+// load reads the whole document at pth, and returns the Content-Type of a remote document.
+func (o options) load(pth string) ([]byte, string, error) {
+	s := o.strategy(pth)
+	if s == strategyRemote {
+		res, err := o.openRemote(pth)
+		if err != nil {
+			return nil, "", err
+		}
+		defer closeBody(res)
+
+		data, err := io.ReadAll(res)
+
+		return data, res.contentType, err
+	}
+
+	name, err := s.localPath(pth)
+	if err != nil {
+		return nil, "", err
+	}
+
+	data, err := o.ReadFileFunc()(name)
+
+	return data, "", err
 }

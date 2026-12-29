@@ -56,10 +56,12 @@ func NewDict(dict []byte) *Dict {
 	if len(dict) < MinDictSize || len(dict) > MaxDictSize {
 		return nil
 	}
-	d.repeat = int(r)
-	if d.repeat > len(dict) {
+	// Compare as uint64: int(r) would wrap negative for r > MaxInt64,
+	// slipping past the bounds check and causing an OOB read in encode.
+	if r > uint64(len(dict)) {
 		return nil
 	}
+	d.repeat = int(r)
 	return &d
 }
 
@@ -137,6 +139,8 @@ func MakeDictManual(data []byte, firstIdx uint16) *Dict {
 //
 // If you need to encode larger amounts of data, consider using
 // the streaming interface which gives all of these features.
+//
+// Deprecated: S2 is superseded by github.com/minio/minlz.
 func (d *Dict) Encode(dst, src []byte) []byte {
 	if n := MaxEncodedLen(len(src)); n < 0 {
 		panic(ErrTooLarge)
@@ -181,6 +185,8 @@ func (d *Dict) Encode(dst, src []byte) []byte {
 //
 // If you need to encode larger amounts of data, consider using
 // the streaming interface which gives all of these features.
+//
+// Deprecated: S2 is superseded by github.com/minio/minlz.
 func (d *Dict) EncodeBetter(dst, src []byte) []byte {
 	if n := MaxEncodedLen(len(src)); n < 0 {
 		panic(ErrTooLarge)
@@ -223,6 +229,8 @@ func (d *Dict) EncodeBetter(dst, src []byte) []byte {
 //
 // If you need to encode larger amounts of data, consider using
 // the streaming interface which gives all of these features.
+//
+// Deprecated: S2 is superseded by github.com/minio/minlz.
 func (d *Dict) EncodeBest(dst, src []byte) []byte {
 	if n := MaxEncodedLen(len(src)); n < 0 {
 		panic(ErrTooLarge)

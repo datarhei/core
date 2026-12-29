@@ -1,4 +1,4 @@
-//go:build !amd64 || appengine || !gc || noasm
+//go:build (!amd64 && !arm64) || !gc || noasm
 
 package s2
 
@@ -7,7 +7,7 @@ import (
 	"math/bits"
 )
 
-const hasAmd64Asm = false
+const hasAsm = false
 
 // encodeBlock encodes a non-empty src to a guaranteed-large-enough dst. It
 // assumes that the varint-encoded length of the decompressed bytes has already
@@ -48,6 +48,9 @@ func encodeBlockBetter(dst, src []byte) (d int) {
 //
 //	len(dst) >= MaxEncodedLen(len(src))
 func encodeBlockBetterSnappy(dst, src []byte) (d int) {
+	if len(src) <= betterSnappySmallBlockSize {
+		return encodeBlockBetterSnappyGoSmall(dst, src)
+	}
 	if len(src) <= 64<<10 {
 		return encodeBlockBetterSnappyGo64K(dst, src)
 	}

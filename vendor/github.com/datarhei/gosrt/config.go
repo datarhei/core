@@ -2,13 +2,19 @@ package srt
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
+	"syscall"
 	"time"
+
+	"github.com/datarhei/gosrt/congestion"
+	"github.com/datarhei/gosrt/fec"
 )
 
 const (
-	UDP_HEADER_SIZE     = 28
+	UDP_HEADER_SIZE     = 28 // IPv4 and UDP header
+	UDP6_HEADER_SIZE    = 48 // IPv6 and UDP header
 	SRT_HEADER_SIZE     = 16
 	MIN_MSS_SIZE        = 76
 	MAX_MSS_SIZE        = 1500
@@ -17,7 +23,11 @@ const (
 	MIN_PASSPHRASE_SIZE = 10
 	MAX_PASSPHRASE_SIZE = 80
 	MAX_STREAMID_SIZE   = 512
+	MIN_FC_PACKETS      = 32
 	SRT_VERSION         = 0x010401
+
+	// Receive buffer size in packets if ReceiverBufferSize is 0, as libsrt's DEF_BUFFER_SIZE
+	DEFAULT_RCVBUF_PACKETS = congestion.DefaultBufferPackets
 )
 
 // Config is the configuration for a SRT connection
@@ -38,7 +48,7 @@ type Config struct {
 	// SRTO_ENFORCEDENCRYPTION
 	EnforcedEncryption bool
 
-	// Flow control window size. Packets.
+	// Flow control window size. Packets. At least 32. It also caps ReceiverBufferSize.
 	// SRTO_FC
 	FC uint32
 
@@ -62,6 +72,12 @@ type Config struct {
 	// SRTO_IPTTL
 	IPTTL int
 
+	// BindToDevice binds the underlying UDP socket to a specific network
+	// interface (Linux SO_BINDTODEVICE), so this connection's traffic egresses
+	// via that interface regardless of the routing table. Empty means no
+	// binding. Requires CAP_NET_RAW (typically root). No effect on non-Linux.
+	BindToDevice string
+
 	// Allow only IPv6.
 	// SRTO_IPV6ONLY
 	IPv6Only int
@@ -78,9 +94,18 @@ type Config struct {
 	// SRTO_LATENCY
 	Latency time.Duration
 
-	// Packet reorder tolerance.
+	// Max. packet reorder tolerance in packets. A gap in the received sequence numbers is reported
+	// with a NAK only after that many more packets arrived. As in libsrt, the actual tolerance adapts
+	// to the reordering on the link, up to this value. 0 means that a gap is reported immediately.
 	// SRTO_LOSSMAXTTL
 	LossMaxTTL uint32
+
+	// Min. packet reorder tolerance: the adaptive tolerance doesn't decay below this value. Must not
+	// be larger than LossMaxTTL; LossMinTTL = LossMaxTTL keeps the tolerance fixed. Not a libsrt option,
+	// therefore there's no URL parameter for it. Useful when packets travel over several paths (link
+	// bonding): long in-order runs over one path are normal there, the tolerance decays between reorder
+	// bursts, and the next burst is NAKed and retransmitted. Default: 0.
+	LossMinTTL uint32
 
 	// Bandwidth limit in bytes/s.
 	// SRTO_MAXBW
@@ -135,7 +160,10 @@ type Config struct {
 	// SRTO_PEERLATENCY
 	PeerLatency time.Duration
 
-	// Receiver buffer size. Bytes.
+	// Receiver buffer size. Bytes. As in libsrt, it's converted to packets of MSS minus the
+	// UDP header size, at least 32, and capped at FC. If 0, the buffer holds DEFAULT_RCVBUF_PACKETS
+	// (8192) packets, as in libsrt, regardless of FC. A packet that doesn't fit into the buffer
+	// is dropped.
 	// SRTO_RCVBUF
 	ReceiverBufferSize uint32
 
@@ -143,11 +171,16 @@ type Config struct {
 	// SRTO_RCVLATENCY
 	ReceiverLatency time.Duration
 
-	// Sender buffer size. Bytes.
+	// Sender buffer size. Bytes. It's accepted for compatibility with libsrt, e.g. in an SRT URL, but it has no
+	// effect: the sender's buffer is bounded by time, because packets that can't be delivered in time anymore
+	// are dropped.
 	// SRTO_SNDBUF
 	SendBufferSize uint32
 
-	// Sender's delay before dropping packets.
+	// Extra delay before the sender drops packets that haven't been acknowledged, because they are too late. As in
+	// libsrt, the sender drops a packet after the latency of the peer plus this delay, at least after 1 second, plus
+	// 20 ms. A longer delay makes it more likely that packets are retransmitted uselessly, because the receiver
+	// drops them anyway. Default 0, as in libsrt in live mode. It must not be negative.
 	// SRTO_SNDDROPDELAY
 	SendDropDelay time.Duration
 
@@ -167,8 +200,33 @@ type Config struct {
 	// SRTO_TSBPDMODE
 	TSBPDMode bool
 
+	// Size of the UDP socket's receive buffer. Bytes. At least MSS. If 0, it's the size of the receive buffer
+	// (ReceiverBufferSize) in packets times MSS, as in libsrt, 12288000 bytes by default. The buffer is only
+	// enlarged, never reduced, and the OS may cap it (on Linux at net.core.rmem_max). The listener's socket is
+	// shared by all its connections, so its size is taken from the listener's config.
+	// SRTO_UDP_RCVBUF
+	UDPReceiveBufferSize uint32
+
+	// Size of the UDP socket's send buffer. Bytes. At least MSS. If 0, the OS default is kept. Unlike libsrt,
+	// which sets 65536 bytes by default, because that would reduce the default on e.g. Linux. The buffer is only
+	// enlarged, never reduced, and the OS may cap it (on Linux at net.core.wmem_max).
+	// SRTO_UDP_SNDBUF
+	UDPSendBufferSize uint32
+
+	// Alignment of the data that Write sends. Bytes. If 0, Write splits the data into packets of the payload size
+	// and sends the rest in a shorter packet. Otherwise, Write only sends multiples of it, and keeps a rest that is
+	// shorter until the next Write, e.g. 188 for MPEG-TS, such that each packet carries whole MPEG-TS packets. A
+	// rest that is left when the connection is closed is discarded. It must not be larger than PayloadSize. It
+	// doesn't apply to WritePacket. Not an SRT option, libsrt sends each write in a single packet.
+	WriteAlignment uint32
+
 	// An implementation of the Logger interface
 	Logger Logger
+
+	// ListenerControl is called on the raw socket file descriptor after
+	// gosrt's built-in options (SO_REUSEADDR, IP_TOS, IP_TTL) are set
+	// but before the socket is bound. Same signature as net.ListenConfig.Control.
+	ListenerControl func(network, address string, c syscall.RawConn) error
 
 	// if a new IP starts sending data on an existing socket id, allow it
 	AllowPeerIpChange bool
@@ -192,6 +250,7 @@ var defaultConfig Config = Config{
 	KMRefreshRate:         1 << 24,
 	Latency:               -1,
 	LossMaxTTL:            0,
+	LossMinTTL:            0,
 	MaxBW:                 -1,
 	MessageAPI:            false,
 	MinVersion:            SRT_VERSION,
@@ -207,11 +266,14 @@ var defaultConfig Config = Config{
 	ReceiverBufferSize:    0,
 	ReceiverLatency:       120 * time.Millisecond,
 	SendBufferSize:        0,
-	SendDropDelay:         1 * time.Second,
+	SendDropDelay:         0,
 	StreamId:              "",
 	TooLatePacketDrop:     true,
 	TransmissionType:      "live",
 	TSBPDMode:             true,
+	UDPReceiveBufferSize:  0,
+	UDPSendBufferSize:     0,
+	WriteAlignment:        0,
 	AllowPeerIpChange:     false,
 }
 
@@ -473,6 +535,18 @@ func (c *Config) UnmarshalQuery(query string) error {
 		}
 	}
 
+	if s := v.Get("udp_rcvbuf"); len(s) != 0 {
+		if d, err := strconv.ParseUint(s, 10, 32); err == nil {
+			c.UDPReceiveBufferSize = uint32(d)
+		}
+	}
+
+	if s := v.Get("udp_sndbuf"); len(s) != 0 {
+		if d, err := strconv.ParseUint(s, 10, 32); err == nil {
+			c.UDPSendBufferSize = uint32(d)
+		}
+	}
+
 	return nil
 }
 
@@ -627,6 +701,14 @@ func (c *Config) MarshalQuery() string {
 		q.Set("tsbpdmode", strconv.FormatBool(c.TSBPDMode))
 	}
 
+	if c.UDPReceiveBufferSize != defaultConfig.UDPReceiveBufferSize {
+		q.Set("udp_rcvbuf", strconv.FormatInt(int64(c.UDPReceiveBufferSize), 10))
+	}
+
+	if c.UDPSendBufferSize != defaultConfig.UDPSendBufferSize {
+		q.Set("udp_sndbuf", strconv.FormatInt(int64(c.UDPSendBufferSize), 10))
+	}
+
 	return q.Encode()
 }
 
@@ -648,6 +730,10 @@ func (c *Config) Validate() error {
 
 	if c.ConnectionTimeout <= 0 {
 		return fmt.Errorf("config: ConnectionTimeout must be greater than 0")
+	}
+
+	if c.FC < MIN_FC_PACKETS {
+		return fmt.Errorf("config: FC must be at least %d", MIN_FC_PACKETS)
 	}
 
 	if c.GroupConnect {
@@ -677,6 +763,10 @@ func (c *Config) Validate() error {
 		c.ReceiverLatency = c.Latency
 	}
 
+	if c.LossMinTTL > c.LossMaxTTL {
+		return fmt.Errorf("config: LossMinTTL must not be larger than LossMaxTTL")
+	}
+
 	if c.MinVersion != SRT_VERSION {
 		return fmt.Errorf("config: MinVersion must be %#06x", SRT_VERSION)
 	}
@@ -694,7 +784,9 @@ func (c *Config) Validate() error {
 	}
 
 	if len(c.PacketFilter) != 0 {
-		return fmt.Errorf("config: PacketFilter are not supported")
+		if _, err := fec.ParseConfig(c.PacketFilter); err != nil {
+			return fmt.Errorf("config: PacketFilter %q is not supported: %w", c.PacketFilter, err)
+		}
 	}
 
 	if len(c.Passphrase) != 0 {
@@ -708,7 +800,7 @@ func (c *Config) Validate() error {
 	}
 
 	if c.PayloadSize > c.MSS-uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE) {
-		return fmt.Errorf("config: PayloadSize must not be larger than %d (MSS - %d)", c.MSS-uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE), SRT_HEADER_SIZE-UDP_HEADER_SIZE)
+		return fmt.Errorf("config: PayloadSize must not be larger than %d (MSS - %d)", c.MSS-uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE), SRT_HEADER_SIZE+UDP_HEADER_SIZE)
 	}
 
 	if c.PBKeylen != 16 && c.PBKeylen != 24 && c.PBKeylen != 32 {
@@ -721,6 +813,15 @@ func (c *Config) Validate() error {
 
 	if c.ReceiverLatency < 0 {
 		return fmt.Errorf("config: ReceiverLatency must be greater than 0")
+	}
+
+	// The handshake carries the latencies as 16 bits of milliseconds, larger values would wrap around
+	if c.PeerLatency > maxTsbpdDelay {
+		return fmt.Errorf("config: PeerLatency must not be larger than %s", maxTsbpdDelay)
+	}
+
+	if c.ReceiverLatency > maxTsbpdDelay {
+		return fmt.Errorf("config: ReceiverLatency must not be larger than %s", maxTsbpdDelay)
 	}
 
 	if c.SendDropDelay < 0 {
@@ -743,5 +844,70 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: TSBPDMode must be enabled")
 	}
 
+	// As in libsrt, a UDP buffer can't be smaller than a packet
+	if c.UDPReceiveBufferSize != 0 && c.UDPReceiveBufferSize < c.MSS {
+		return fmt.Errorf("config: UDPReceiveBufferSize must be at least MSS (%d bytes)", c.MSS)
+	}
+
+	if c.UDPSendBufferSize != 0 && c.UDPSendBufferSize < c.MSS {
+		return fmt.Errorf("config: UDPSendBufferSize must be at least MSS (%d bytes)", c.MSS)
+	}
+
+	if c.WriteAlignment > c.PayloadSize {
+		return fmt.Errorf("config: WriteAlignment must not be larger than PayloadSize (%d bytes)", c.PayloadSize)
+	}
+
 	return nil
+}
+
+// receiveBufferPackets returns the size of the receive buffer in packets, as libsrt's
+// RcvBufferSizeOptionToValue. ReceiverBufferSize is converted to packets of MSS minus the
+// UDP header size, at least MIN_FC_PACKETS, and capped at FC. If ReceiverBufferSize is 0, it's
+// DEFAULT_RCVBUF_PACKETS, which libsrt doesn't cap at FC either. The config must be valid.
+func (c *Config) receiveBufferPackets() uint32 {
+	if c.ReceiverBufferSize == 0 {
+		return DEFAULT_RCVBUF_PACKETS
+	}
+
+	packets := max(MIN_FC_PACKETS, c.ReceiverBufferSize/(c.MSS-UDP_HEADER_SIZE))
+
+	return min(packets, c.FC)
+}
+
+// udpHeaderSize returns the size of the IP and UDP headers of the packets to or from addr, as libsrt's
+// CPacket::UDP_HDR_SIZE and UDP_HDR_SIZE_IPv6: 28 bytes for IPv4, 48 bytes for IPv6. An IPv4-mapped IPv6 address
+// (::ffff:a.b.c.d) is IPv4 on the wire.
+func udpHeaderSize(addr net.Addr) uint32 {
+	if a, ok := addr.(*net.UDPAddr); ok && a.IP.To4() == nil && a.IP.To16() != nil {
+		return UDP6_HEADER_SIZE
+	}
+
+	return UDP_HEADER_SIZE
+}
+
+// minMSSSize returns the smallest MSS for addr that leaves room for the minimal payload, as libsrt's MinimumMSS.
+func minMSSSize(addr net.Addr) uint32 {
+	return MIN_PAYLOAD_SIZE + SRT_HEADER_SIZE + udpHeaderSize(addr)
+}
+
+// maxPayloadSize returns the largest payload that fits into the MSS for packets to addr. The MSS must be at least
+// minMSSSize(addr).
+func maxPayloadSize(mss uint32, addr net.Addr) uint32 {
+	return mss - SRT_HEADER_SIZE - udpHeaderSize(addr)
+}
+
+// udpReceiveBufferSize returns the size of the UDP socket's receive buffer in bytes: UDPReceiveBufferSize or, if
+// it's 0, the receive buffer in packets times MSS, as libsrt's default for SRTO_UDP_RCVBUF. The config must be valid.
+func (c *Config) udpReceiveBufferSize() int {
+	if c.UDPReceiveBufferSize != 0 {
+		return int(c.UDPReceiveBufferSize)
+	}
+
+	return int(c.receiveBufferPackets()) * int(c.MSS)
+}
+
+// flightCapacity returns the flow window in packets that is announced to the peer in the handshake, as libsrt's
+// CSrtConfig::flightCapacity: the size of the receive buffer, unless FC is smaller. The config must be valid.
+func (c *Config) flightCapacity() uint32 {
+	return min(c.receiveBufferPackets(), c.FC)
 }

@@ -9,7 +9,7 @@ type Glob interface {
 }
 
 type globber struct {
-	glob glob.Glob
+	glob *glob.Pattern
 }
 
 func Compile(pattern string, separators ...rune) (Glob, error) {
