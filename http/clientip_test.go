@@ -100,6 +100,12 @@ func (s *skipperIPs) IPs() []string {
 func newClientIPTestServer(t *testing.T, ipl net.IPLimitValidator, skipper func(ip string) bool, r rtmp.Server) http.Handler {
 	t.Helper()
 
+	return newClientIPTestServerWithProxies(t, ipl, skipper, r, nil)
+}
+
+func newClientIPTestServerWithProxies(t *testing.T, ipl net.IPLimitValidator, skipper func(ip string) bool, r rtmp.Server, trustedProxies []string) http.Handler {
+	t.Helper()
+
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
@@ -140,10 +146,11 @@ func newClientIPTestServer(t *testing.T, ipl net.IPLimitValidator, skipper func(
 			Mountpoint: "/",
 			Filesystem: memfs,
 		}},
-		IPLimiter:  ipl,
-		Router:     router.NewDummyRouter(),
-		IAM:        i,
-		IAMSkipper: skipper,
+		IPLimiter:      ipl,
+		TrustedProxies: trustedProxies,
+		Router:         router.NewDummyRouter(),
+		IAM:            i,
+		IAMSkipper:     skipper,
 	}
 
 	if r != nil {
@@ -264,5 +271,122 @@ func TestFLVPlayGetsPeerAddress(t *testing.T) {
 			remotes := r.Remotes()
 			require.Equal(t, []string{peerIP(remote)}, remotes, "%s with %s", remote, h.name)
 		}
+	}
+}
+
+func TestIPExtractorWithoutTrustedProxies(t *testing.T) {
+	extractor, err := newIPExtractor(nil)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-For", "203.0.113.7")
+	req.Header.Set("X-Real-IP", "203.0.113.8")
+
+	require.Equal(t, "127.0.0.1", extractor(req))
+}
+
+func TestIPExtractorInvalidRanges(t *testing.T) {
+	for _, cidr := range []string{"127.0.0.1", "foobar", "10.0.0.0/33", ""} {
+		_, err := newIPExtractor([]string{cidr})
+		require.Error(t, err, cidr)
+	}
+}
+
+func TestIPExtractorTrustedProxies(t *testing.T) {
+	extractor, err := newIPExtractor([]string{"127.0.0.1/32", "::1/128", "10.0.0.0/8"})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name    string
+		remote  string
+		xff     []string
+		realIP  string
+		expects string
+	}{
+		{"untrusted peer", "192.0.2.1:1234", []string{"203.0.113.7"}, "203.0.113.8", "192.0.2.1"},
+		{"untrusted private peer", "172.17.0.1:40000", []string{"127.0.0.1"}, "127.0.0.1", "172.17.0.1"},
+		{"untrusted ipv6 peer", "[2001:db8::1]:1234", []string{"::1"}, "", "2001:db8::1"},
+		{"trusted peer without headers", "127.0.0.1:1234", nil, "", "127.0.0.1"},
+		{"client", "127.0.0.1:1234", []string{"203.0.113.7"}, "", "203.0.113.7"},
+		{"client sends its own header", "127.0.0.1:1234", []string{"127.0.0.1, 203.0.113.7"}, "", "203.0.113.7"},
+		{"client sends its own internal address", "127.0.0.1:1234", []string{"10.0.10.5, 203.0.113.7"}, "", "203.0.113.7"},
+		{"several header lines", "127.0.0.1:1234", []string{"127.0.0.1", "203.0.113.7"}, "", "203.0.113.7"},
+		{"chain of proxies", "127.0.0.1:1234", []string{"198.51.100.1, 203.0.113.7, 10.1.2.3"}, "", "203.0.113.7"},
+		{"internal client", "127.0.0.1:1234", []string{"10.0.10.5"}, "", "10.0.10.5"},
+		{"all hops trusted", "127.0.0.1:1234", []string{"10.0.10.5, 10.1.2.3"}, "", "10.0.10.5"},
+		{"garbage behind trusted hop", "127.0.0.1:1234", []string{"foobar, 10.1.2.3"}, "", "10.1.2.3"},
+		{"garbage", "127.0.0.1:1234", []string{"foobar"}, "", "127.0.0.1"},
+		{"empty entry", "127.0.0.1:1234", []string{"203.0.113.7,,10.1.2.3"}, "", "10.1.2.3"},
+		{"hostname", "127.0.0.1:1234", []string{"localhost"}, "", "127.0.0.1"},
+		{"xff before real-ip", "127.0.0.1:1234", []string{"203.0.113.7"}, "203.0.113.8", "203.0.113.7"},
+		{"real-ip", "127.0.0.1:1234", nil, "203.0.113.8", "203.0.113.8"},
+		{"real-ip garbage", "127.0.0.1:1234", nil, "localhost", "127.0.0.1"},
+		{"ipv6 proxy", "[::1]:1234", []string{"2001:db8::7"}, "", "2001:db8::7"},
+		{"ipv6 brackets", "[::1]:1234", []string{"[2001:db8::7]"}, "", "2001:db8::7"},
+		{"ipv6 with port", "[::1]:1234", []string{"[2001:db8::7]:4711"}, "", "2001:db8::7"},
+		{"ipv4 with port", "[::1]:1234", []string{"203.0.113.7:4711"}, "", "203.0.113.7"},
+		{"ipv6 real-ip", "[::1]:1234", nil, "[2001:db8::7]", "2001:db8::7"},
+	}
+
+	for _, test := range tests {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = test.remote
+		for _, xff := range test.xff {
+			req.Header.Add("X-Forwarded-For", xff)
+		}
+		if len(test.realIP) != 0 {
+			req.Header.Set("X-Real-IP", test.realIP)
+		}
+
+		require.Equal(t, test.expects, extractor(req), test.name)
+	}
+}
+
+func TestTrustedProxyClientAddress(t *testing.T) {
+	// A proxy on the same host, and an allowlist like in production
+	trusted := []string{"127.0.0.1/32", "::1/128"}
+
+	ipl, err := net.NewIPLimiter(nil, []string{"10.0.0.0/16", "127.0.0.1/32", "::1/128"})
+	require.NoError(t, err)
+
+	skipper := &skipperIPs{skip: true}
+	r := &flvRTMP{}
+
+	s := newClientIPTestServerWithProxies(t, ipl, skipper.Skipper, r, trusted)
+
+	tests := []struct {
+		name    string
+		remote  string
+		xff     string
+		expects string
+		status  int
+	}{
+		{"client behind proxy", "127.0.0.1:1234", "203.0.113.7", "203.0.113.7", http.StatusForbidden},
+		{"client spoofs localhost", "127.0.0.1:1234", "127.0.0.1, 203.0.113.7", "203.0.113.7", http.StatusForbidden},
+		{"client spoofs internal", "[::1]:1234", "10.0.10.5, 2001:db8::1", "2001:db8::1", http.StatusForbidden},
+		{"internal client behind proxy", "127.0.0.1:1234", "10.0.10.5", "10.0.10.5", http.StatusNotFound},
+		{"local request", "127.0.0.1:1234", "", "127.0.0.1", http.StatusNotFound},
+		{"direct client spoofs", "192.0.2.1:1234", "10.0.10.5", "192.0.2.1", http.StatusForbidden},
+		{"direct internal client", "10.0.10.5:1234", "203.0.113.7", "10.0.10.5", http.StatusNotFound},
+	}
+
+	for _, test := range tests {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, clientIPRequest("/api/v3/foobar", test.remote, "X-Forwarded-For", test.xff))
+		require.Equal(t, test.status, rec.Code, test.name)
+
+		ips := skipper.IPs()
+		require.NotEmpty(t, ips, test.name)
+		for _, ip := range ips {
+			require.Equal(t, test.expects, ip, test.name)
+		}
+
+		rec = httptest.NewRecorder()
+		s.ServeHTTP(rec, clientIPRequest("/rtmp/live/stream", test.remote, "X-Forwarded-For", test.xff))
+		require.Equal(t, http.StatusNotFound, rec.Code, test.name)
+		require.Equal(t, []string{test.expects}, r.Remotes(), test.name)
+
+		skipper.IPs()
 	}
 }

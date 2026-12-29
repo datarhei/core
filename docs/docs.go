@@ -8518,6 +8518,12 @@ const docTemplate = `{
                         },
                         "read_only": {
                             "type": "boolean"
+                        },
+                        "trusted_proxies": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     }
                 },
@@ -11538,6 +11544,12 @@ const docTemplate = `{
                         },
                         "read_only": {
                             "type": "boolean"
+                        },
+                        "trusted_proxies": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     }
                 },

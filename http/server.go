@@ -97,6 +97,7 @@ type Config struct {
 	MimeTypes        map[string]string
 	Filesystems      []fs.FS
 	IPLimiter        net.IPLimitValidator
+	TrustedProxies   []string
 	Profiling        bool
 	Cors             CorsConfig
 	RTMP             rtmp.Server
@@ -433,12 +434,16 @@ func NewServer(config Config) (serverhandler.Server, error) {
 	s.compress.mimetypes = config.Compress.MimeTypes
 	s.compress.minLength = config.Compress.MinLength
 
+	ipExtractor, err := newIPExtractor(config.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
 	s.router = echo.New()
 	s.router.JSONSerializer = &GoJSONSerializer{}
 	s.router.HTTPErrorHandler = errorhandler.HTTPErrorHandler
 	s.router.Validator = validator.New()
-	// Forwarding headers come from the client, unless they are set by a trusted proxy
-	s.router.IPExtractor = echo.ExtractIPDirect()
+	s.router.IPExtractor = ipExtractor
 	s.router.Use(s.middleware.log)
 	s.router.Use(s.middleware.autohead)
 	s.router.Use(newRecoverMiddleware(s.logger))
