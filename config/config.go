@@ -4,6 +4,7 @@ package config
 import (
 	"context"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/datarhei/core/v16/config/copy"
@@ -167,6 +168,7 @@ func (d *Config) init() {
 	d.vars.Register(value.NewCIDRList(&d.API.Access.HTTPS.Allow, []string{}, ","), "api.access.https.allow", "CORE_API_ACCESS_HTTPS_ALLOW", nil, "List of IPs in CIDR notation (HTTPS traffic)", false, false)
 	d.vars.Register(value.NewCIDRList(&d.API.Access.HTTPS.Block, []string{}, ","), "api.access.https.block", "CORE_API_ACCESS_HTTPS_BLOCK", nil, "List of IPs in CIDR notation (HTTPS traffic)", false, false)
 	d.vars.Register(value.NewCIDRList(&d.API.TrustedProxies, []string{}, ","), "api.trusted_proxies", "CORE_API_TRUSTED_PROXIES", nil, "List of IPs in CIDR notation of proxies whose X-Forwarded-For or X-Real-IP header contains the client address", false, false)
+	d.vars.Register(value.NewString(&d.API.TrustedProxiesHeader, "X-Forwarded-For"), "api.trusted_proxies_header", "CORE_API_TRUSTED_PROXIES_HEADER", nil, "Header from which the client address is taken for connections from api.trusted_proxies. X-Forwarded-For is read from the right, any other header must contain exactly one address, e.g. X-Real-IP", false, false)
 	d.vars.Register(value.NewBool(&d.API.Auth.Enable, false), "api.auth.enable", "CORE_API_AUTH_ENABLE", nil, "Enable authentication for all clients", false, false)
 	d.vars.Register(value.NewBool(&d.API.Auth.DisableLocalhost, false), "api.auth.disable_localhost", "CORE_API_AUTH_DISABLE_LOCALHOST", nil, "Disable authentication for clients from localhost. Behind a proxy on the same host, set api.trusted_proxies", false, false)
 	d.vars.Register(value.NewString(&d.API.Auth.Username, ""), "api.auth.username", "CORE_API_AUTH_USERNAME", []string{"RS_USERNAME"}, "Username", false, false)
@@ -297,6 +299,11 @@ func (d *Config) Validate(resetLogs bool) {
 		if len(d.API.Auth.Username) == 0 || len(d.API.Auth.Password) == 0 {
 			d.vars.Log("error", "api.auth.enable", "api.auth.username and api.auth.password must be set")
 		}
+	}
+
+	// The header of the trusted proxies must be a valid header name
+	if !isHeaderName(d.API.TrustedProxiesHeader) {
+		d.vars.Log("error", "api.trusted_proxies_header", "must be a valid header name, e.g. X-Forwarded-For or X-Real-IP")
 	}
 
 	// If Auth0 is enabled, check that domain, audience, and clientid are set
@@ -473,4 +480,23 @@ func (d *Config) HasErrors() bool {
 // Overrides returns a list of configuration value names that have been overriden by an environment variable.
 func (d *Config) Overrides() []string {
 	return d.vars.Overrides()
+}
+
+// isHeaderName returns whether name is a valid name of a HTTP header, i.e. a token
+// according to RFC 9110.
+func isHeaderName(name string) bool {
+	if len(name) == 0 {
+		return false
+	}
+
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("!#$%&'*+-.^_`|~", r):
+		default:
+			return false
+		}
+	}
+
+	return true
 }

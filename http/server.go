@@ -85,16 +85,19 @@ type Config struct {
 	Filesystems    []fs.FS
 	IPLimiter      net.IPLimiter
 	TrustedProxies []string
-	Profiling      bool
-	Cors           CorsConfig
-	RTMP           rtmp.Server
-	SRT            srt.Server
-	JWT            jwt.JWT
-	Config         cfgstore.Store
-	Cache          cache.Cacher
-	Sessions       session.RegistryReader
-	Router         router.Router
-	ReadOnly       bool
+	// TrustedProxiesHeader is the header from which the client address is taken
+	// for connections from the trusted proxies. Empty means X-Forwarded-For.
+	TrustedProxiesHeader string
+	Profiling            bool
+	Cors                 CorsConfig
+	RTMP                 rtmp.Server
+	SRT                  srt.Server
+	JWT                  jwt.JWT
+	Config               cfgstore.Store
+	Cache                cache.Cacher
+	Sessions             session.RegistryReader
+	Router               router.Router
+	ReadOnly             bool
 }
 
 type CorsConfig struct {
@@ -333,13 +336,14 @@ func NewServer(config Config) (Server, error) {
 		"image/svg+xml",
 	}
 
-	ipExtractor, err := clientip.NewExtractor(config.TrustedProxies)
+	ipExtractor, err := clientip.NewExtractor(config.TrustedProxies, config.TrustedProxiesHeader)
 	if err != nil {
 		return nil, err
 	}
 
 	unknownProxy, err := mwunknownproxy.NewWithConfig(mwunknownproxy.Config{
 		TrustedProxies: config.TrustedProxies,
+		Header:         config.TrustedProxiesHeader,
 		Logger:         s.logger,
 	})
 	if err != nil {

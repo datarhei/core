@@ -5,7 +5,7 @@
 -   Add support for HTTP range requests
 -   Fix counting HLSv7 sessions [#849](https://github.com/datarhei/restreamer#849)
 -   Fix client address taken from X-Forwarded-For and X-Real-IP headers sent by any client (reported by [@kta1kri](https://github.com/kta1kri))
--   Add api.trusted_proxies to take the client address from forwarding headers of trusted proxies
+-   Add api.trusted_proxies and api.trusted_proxies_header to take the client address from a forwarding header of trusted proxies
 -   Add warning for requests through a proxy on the same host that isn't trusted, they don't count as localhost
 -   Fix HTTP sessions ignoring sessions.ip_ignorelist for clients behind a trusted proxy
 -   Update dependencies

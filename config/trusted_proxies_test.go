@@ -74,6 +74,7 @@ func TestTrustedProxiesUpgradeDowngrade(t *testing.T) {
 	require.True(t, v3cfg.API.Auth.Enable)
 	require.Equal(t, "foo", v3cfg.API.Auth.Username)
 	require.Empty(t, v3cfg.API.TrustedProxies)
+	require.Equal(t, "X-Forwarded-For", v3cfg.API.TrustedProxiesHeader)
 
 	v3cfg.API.TrustedProxies = []string{"127.0.0.1/32"}
 
@@ -84,4 +85,45 @@ func TestTrustedProxiesUpgradeDowngrade(t *testing.T) {
 	require.Equal(t, []string{"10.0.0.0/16"}, v2data.API.Access.HTTP.Allow)
 	require.True(t, v2data.API.Auth.Enable)
 	require.Equal(t, "foo", v2data.API.Auth.Username)
+}
+
+func TestTrustedProxiesHeader(t *testing.T) {
+	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
+	require.NoError(t, err)
+
+	_, _, err = memfs.WriteFileReader("./mime.types", strings.NewReader("xxxxx"))
+	require.NoError(t, err)
+
+	_, _, err = memfs.WriteFileReader("/bin/ffmpeg", strings.NewReader("xxxxx"))
+	require.NoError(t, err)
+
+	cfg := New(memfs)
+
+	require.Equal(t, "X-Forwarded-For", cfg.API.TrustedProxiesHeader)
+
+	for _, header := range []string{"X-Real-IP", "x-real-ip", "CF-Connecting-IP", "True-Client-IP"} {
+		err = cfg.Set("api.trusted_proxies_header", header)
+		require.NoError(t, err)
+		require.Equal(t, header, cfg.API.TrustedProxiesHeader)
+
+		cfg.Validate(true)
+		require.False(t, cfg.HasErrors(), header)
+	}
+
+	clone := cfg.Clone()
+	require.Equal(t, cfg.API.TrustedProxiesHeader, clone.API.TrustedProxiesHeader)
+
+	for _, header := range []string{"", "X Real IP", "X-Real-IP:", "X-Real-IP\n", "Ä"} {
+		cfg.API.TrustedProxiesHeader = header
+		cfg.Validate(true)
+		require.True(t, cfg.HasErrors(), header)
+
+		names := []string{}
+		cfg.Messages(func(level string, v vars.Variable, message string) {
+			if level == "error" {
+				names = append(names, v.Name)
+			}
+		})
+		require.Equal(t, []string{"api.trusted_proxies_header"}, names, header)
+	}
 }

@@ -23,6 +23,12 @@ func newClientIPTestServer(t *testing.T, ipl net.IPLimiter, j jwt.JWT) Server {
 func newClientIPTestServerWithProxies(t *testing.T, ipl net.IPLimiter, j jwt.JWT, trustedProxies []string) Server {
 	t.Helper()
 
+	return newClientIPTestServerWithHeader(t, ipl, j, trustedProxies, "")
+}
+
+func newClientIPTestServerWithHeader(t *testing.T, ipl net.IPLimiter, j jwt.JWT, trustedProxies []string, header string) Server {
+	t.Helper()
+
 	memfs, err := fs.NewMemFilesystem(fs.MemConfig{})
 	require.NoError(t, err)
 
@@ -32,10 +38,11 @@ func newClientIPTestServerWithProxies(t *testing.T, ipl net.IPLimiter, j jwt.JWT
 			Mountpoint: "/",
 			Filesystem: memfs,
 		}},
-		IPLimiter:      ipl,
-		JWT:            j,
-		Router:         router.NewDummyRouter(),
-		TrustedProxies: trustedProxies,
+		IPLimiter:            ipl,
+		JWT:                  j,
+		Router:               router.NewDummyRouter(),
+		TrustedProxies:       trustedProxies,
+		TrustedProxiesHeader: header,
 	})
 	require.NoError(t, err)
 
@@ -236,5 +243,57 @@ func TestDisableLocalhostBehindUnknownProxy(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s.ServeHTTP(rec, clientIPRequest(test.remote, test.header, test.value))
 		require.Equal(t, test.status, rec.Code, test.name)
+	}
+}
+
+func TestTrustedProxyRealIPHeader(t *testing.T) {
+	// A proxy on the same host that sets X-Real-IP and passes on X-Forwarded-For from the
+	// client, like nginx with "proxy_set_header X-Real-IP $remote_addr;"
+	trusted := []string{"127.0.0.1/32", "::1/128"}
+
+	ipl, err := net.NewIPLimiter(nil, []string{"10.0.0.0/16", "127.0.0.1/32", "::1/128"})
+	require.NoError(t, err)
+
+	j, err := jwt.New(jwt.Config{
+		Realm:         "core",
+		Secret:        "secret",
+		SkipLocalhost: true,
+	})
+	require.NoError(t, err)
+
+	allow := newClientIPTestServerWithHeader(t, ipl, nil, trusted, "X-Real-IP")
+	auth := newClientIPTestServerWithHeader(t, nil, j, trusted, "X-Real-IP")
+
+	tests := []struct {
+		name   string
+		xff    string
+		realIP string
+		allow  int
+		auth   int
+	}{
+		{"client", "", "203.0.113.7", http.StatusForbidden, http.StatusUnauthorized},
+		{"client sends internal xff", "10.0.10.5", "203.0.113.7", http.StatusForbidden, http.StatusUnauthorized},
+		{"client sends localhost xff", "127.0.0.1", "203.0.113.7", http.StatusForbidden, http.StatusUnauthorized},
+		{"internal client", "", "10.0.10.5", http.StatusOK, http.StatusUnauthorized},
+		{"local client of the proxy", "203.0.113.7", "127.0.0.1", http.StatusOK, http.StatusOK},
+		{"proxy without header", "", "", http.StatusOK, http.StatusOK},
+	}
+
+	for _, test := range tests {
+		req := clientIPRequest("127.0.0.1:1234", "", "")
+		if len(test.xff) != 0 {
+			req.Header.Set("X-Forwarded-For", test.xff)
+		}
+		if len(test.realIP) != 0 {
+			req.Header.Set("X-Real-IP", test.realIP)
+		}
+
+		rec := httptest.NewRecorder()
+		allow.ServeHTTP(rec, req)
+		require.Equal(t, test.allow, rec.Code, "allowlist: %s", test.name)
+
+		rec = httptest.NewRecorder()
+		auth.ServeHTTP(rec, req)
+		require.Equal(t, test.auth, rec.Code, "auth: %s", test.name)
 	}
 }
