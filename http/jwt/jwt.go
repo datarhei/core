@@ -9,6 +9,7 @@ import (
 
 	"github.com/datarhei/core/v16/app"
 	"github.com/datarhei/core/v16/http/api"
+	"github.com/datarhei/core/v16/http/clientip"
 
 	jwtgo "github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -74,6 +75,12 @@ func New(config Config) (JWT, error) {
 
 	skipperFunc := func(c echo.Context) bool {
 		if j.skipLocalhost {
+			// A request through a proxy on the same host that isn't trusted
+			// has the address of the proxy, so it doesn't count as localhost
+			if clientip.FromUnknownProxy(c) {
+				return false
+			}
+
 			ip := c.RealIP()
 
 			if ip == "127.0.0.1" || ip == "::1" {

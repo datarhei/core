@@ -35,6 +35,7 @@ import (
 
 	cfgstore "github.com/datarhei/core/v16/config/store"
 	"github.com/datarhei/core/v16/http/cache"
+	"github.com/datarhei/core/v16/http/clientip"
 	"github.com/datarhei/core/v16/http/errorhandler"
 	"github.com/datarhei/core/v16/http/fs"
 	"github.com/datarhei/core/v16/http/graph/resolver"
@@ -331,7 +332,15 @@ func NewServer(config Config) (Server, error) {
 		"image/svg+xml",
 	}
 
-	ipExtractor, err := newIPExtractor(config.TrustedProxies)
+	ipExtractor, err := clientip.NewExtractor(config.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
+	unknownProxy, err := clientip.NewUnknownProxyMiddleware(clientip.UnknownProxyConfig{
+		TrustedProxies: config.TrustedProxies,
+		Logger:         s.logger,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -340,6 +349,7 @@ func NewServer(config Config) (Server, error) {
 	s.router.HTTPErrorHandler = errorhandler.HTTPErrorHandler
 	s.router.Validator = validator.New()
 	s.router.IPExtractor = ipExtractor
+	s.router.Use(unknownProxy)
 	s.router.Use(s.middleware.log)
 	s.router.Use(middleware.RecoverWithConfig(middleware.RecoverConfig{
 		LogErrorFunc: func(c echo.Context, err error, stack []byte) error {

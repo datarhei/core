@@ -1,4 +1,5 @@
-package http
+// Package clientip determines the address of a client.
+package clientip
 
 import (
 	"fmt"
@@ -9,7 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// newIPExtractor returns the function that determines the address of a client. Without trusted
+// NewExtractor returns the function that determines the address of a client. Without trusted
 // proxies it's the address of the connection, because any client can set forwarding headers.
 //
 // With trusted proxies, the forwarding headers are only used for connections from one of the
@@ -19,32 +20,16 @@ import (
 //
 // Loopback, link-local or private addresses are not trusted by default, because clients
 // can connect from such networks as well. A proxy on the same host needs 127.0.0.1/32 or ::1/128.
-func newIPExtractor(trustedProxies []string) (echo.IPExtractor, error) {
+func NewExtractor(trustedProxies []string) (echo.IPExtractor, error) {
 	direct := echo.ExtractIPDirect()
 
 	if len(trustedProxies) == 0 {
 		return direct, nil
 	}
 
-	trusted := []*net.IPNet{}
-
-	for _, cidr := range trustedProxies {
-		_, ipnet, err := net.ParseCIDR(strings.TrimSpace(cidr))
-		if err != nil {
-			return nil, fmt.Errorf("invalid trusted proxy range '%s': %w", cidr, err)
-		}
-
-		trusted = append(trusted, ipnet)
-	}
-
-	isTrusted := func(ip net.IP) bool {
-		for _, ipnet := range trusted {
-			if ipnet.Contains(ip) {
-				return true
-			}
-		}
-
-		return false
+	isTrusted, err := parseRanges(trustedProxies)
+	if err != nil {
+		return nil, err
 	}
 
 	return func(req *http.Request) string {
@@ -103,4 +88,29 @@ func parseForwardedIP(value string) net.IP {
 	}
 
 	return net.ParseIP(host)
+}
+
+// parseRanges parses the ranges of the trusted proxies and returns a function
+// that tells whether an address is in one of them.
+func parseRanges(trustedProxies []string) (func(ip net.IP) bool, error) {
+	trusted := []*net.IPNet{}
+
+	for _, cidr := range trustedProxies {
+		_, ipnet, err := net.ParseCIDR(strings.TrimSpace(cidr))
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy range '%s': %w", cidr, err)
+		}
+
+		trusted = append(trusted, ipnet)
+	}
+
+	return func(ip net.IP) bool {
+		for _, ipnet := range trusted {
+			if ipnet.Contains(ip) {
+				return true
+			}
+		}
+
+		return false
+	}, nil
 }
