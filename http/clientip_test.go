@@ -241,8 +241,16 @@ func TestIAMSkipperGetsPeerAddress(t *testing.T) {
 
 			ips := skipper.IPs()
 			require.NotEmpty(t, ips, "%s with %s", remote, h.name)
+
+			// A request from localhost with forwarding headers comes from an unknown proxy,
+			// so its address isn't known
+			expects := peerIP(remote)
+			if expects == "127.0.0.1" || expects == "::1" {
+				expects = ""
+			}
+
 			for _, ip := range ips {
-				require.Equal(t, peerIP(remote), ip, "%s with %s", remote, h.name)
+				require.Equal(t, expects, ip, "%s with %s", remote, h.name)
 			}
 		}
 	}
@@ -271,75 +279,6 @@ func TestFLVPlayGetsPeerAddress(t *testing.T) {
 			remotes := r.Remotes()
 			require.Equal(t, []string{peerIP(remote)}, remotes, "%s with %s", remote, h.name)
 		}
-	}
-}
-
-func TestIPExtractorWithoutTrustedProxies(t *testing.T) {
-	extractor, err := newIPExtractor(nil)
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "127.0.0.1:1234"
-	req.Header.Set("X-Forwarded-For", "203.0.113.7")
-	req.Header.Set("X-Real-IP", "203.0.113.8")
-
-	require.Equal(t, "127.0.0.1", extractor(req))
-}
-
-func TestIPExtractorInvalidRanges(t *testing.T) {
-	for _, cidr := range []string{"127.0.0.1", "foobar", "10.0.0.0/33", ""} {
-		_, err := newIPExtractor([]string{cidr})
-		require.Error(t, err, cidr)
-	}
-}
-
-func TestIPExtractorTrustedProxies(t *testing.T) {
-	extractor, err := newIPExtractor([]string{"127.0.0.1/32", "::1/128", "10.0.0.0/8"})
-	require.NoError(t, err)
-
-	tests := []struct {
-		name    string
-		remote  string
-		xff     []string
-		realIP  string
-		expects string
-	}{
-		{"untrusted peer", "192.0.2.1:1234", []string{"203.0.113.7"}, "203.0.113.8", "192.0.2.1"},
-		{"untrusted private peer", "172.17.0.1:40000", []string{"127.0.0.1"}, "127.0.0.1", "172.17.0.1"},
-		{"untrusted ipv6 peer", "[2001:db8::1]:1234", []string{"::1"}, "", "2001:db8::1"},
-		{"trusted peer without headers", "127.0.0.1:1234", nil, "", "127.0.0.1"},
-		{"client", "127.0.0.1:1234", []string{"203.0.113.7"}, "", "203.0.113.7"},
-		{"client sends its own header", "127.0.0.1:1234", []string{"127.0.0.1, 203.0.113.7"}, "", "203.0.113.7"},
-		{"client sends its own internal address", "127.0.0.1:1234", []string{"10.0.10.5, 203.0.113.7"}, "", "203.0.113.7"},
-		{"several header lines", "127.0.0.1:1234", []string{"127.0.0.1", "203.0.113.7"}, "", "203.0.113.7"},
-		{"chain of proxies", "127.0.0.1:1234", []string{"198.51.100.1, 203.0.113.7, 10.1.2.3"}, "", "203.0.113.7"},
-		{"internal client", "127.0.0.1:1234", []string{"10.0.10.5"}, "", "10.0.10.5"},
-		{"all hops trusted", "127.0.0.1:1234", []string{"10.0.10.5, 10.1.2.3"}, "", "10.0.10.5"},
-		{"garbage behind trusted hop", "127.0.0.1:1234", []string{"foobar, 10.1.2.3"}, "", "10.1.2.3"},
-		{"garbage", "127.0.0.1:1234", []string{"foobar"}, "", "127.0.0.1"},
-		{"empty entry", "127.0.0.1:1234", []string{"203.0.113.7,,10.1.2.3"}, "", "10.1.2.3"},
-		{"hostname", "127.0.0.1:1234", []string{"localhost"}, "", "127.0.0.1"},
-		{"xff before real-ip", "127.0.0.1:1234", []string{"203.0.113.7"}, "203.0.113.8", "203.0.113.7"},
-		{"real-ip", "127.0.0.1:1234", nil, "203.0.113.8", "203.0.113.8"},
-		{"real-ip garbage", "127.0.0.1:1234", nil, "localhost", "127.0.0.1"},
-		{"ipv6 proxy", "[::1]:1234", []string{"2001:db8::7"}, "", "2001:db8::7"},
-		{"ipv6 brackets", "[::1]:1234", []string{"[2001:db8::7]"}, "", "2001:db8::7"},
-		{"ipv6 with port", "[::1]:1234", []string{"[2001:db8::7]:4711"}, "", "2001:db8::7"},
-		{"ipv4 with port", "[::1]:1234", []string{"203.0.113.7:4711"}, "", "203.0.113.7"},
-		{"ipv6 real-ip", "[::1]:1234", nil, "[2001:db8::7]", "2001:db8::7"},
-	}
-
-	for _, test := range tests {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.RemoteAddr = test.remote
-		for _, xff := range test.xff {
-			req.Header.Add("X-Forwarded-For", xff)
-		}
-		if len(test.realIP) != 0 {
-			req.Header.Set("X-Real-IP", test.realIP)
-		}
-
-		require.Equal(t, test.expects, extractor(req), test.name)
 	}
 }
 
@@ -389,4 +328,50 @@ func TestTrustedProxyClientAddress(t *testing.T) {
 
 		skipper.IPs()
 	}
+}
+
+// iamSkipper is the IAM skipper of the core (app/api).
+func iamSkipper(authEnable, disableLocalhost bool) func(ip string) bool {
+	return func(ip string) bool {
+		if !authEnable {
+			return true
+		}
+
+		return disableLocalhost && (ip == "127.0.0.1" || ip == "::1")
+	}
+}
+
+func TestDisableLocalhostBehindUnknownProxy(t *testing.T) {
+	tests := []struct {
+		name    string
+		remote  string
+		header  string
+		value   string
+		status  int
+		trusted []string
+	}{
+		{"local request", "127.0.0.1:1234", "", "", http.StatusNotFound, nil},
+		{"local ipv6 request", "[::1]:1234", "", "", http.StatusNotFound, nil},
+		{"unknown proxy", "127.0.0.1:1234", "X-Forwarded-For", "203.0.113.7", http.StatusForbidden, nil},
+		{"unknown proxy with localhost client", "127.0.0.1:1234", "X-Forwarded-For", "127.0.0.1", http.StatusForbidden, nil},
+		{"unknown ipv6 proxy", "[::1]:1234", "X-Real-IP", "2001:db8::1", http.StatusForbidden, nil},
+		{"trusted proxy", "127.0.0.1:1234", "X-Forwarded-For", "203.0.113.7", http.StatusForbidden, []string{"127.0.0.1/32"}},
+		{"trusted proxy with localhost client", "127.0.0.1:1234", "X-Forwarded-For", "127.0.0.1", http.StatusNotFound, []string{"127.0.0.1/32"}},
+		{"trusted proxy without header", "127.0.0.1:1234", "", "", http.StatusNotFound, []string{"127.0.0.1/32"}},
+	}
+
+	for _, test := range tests {
+		s := newClientIPTestServerWithProxies(t, nil, iamSkipper(true, true), nil, test.trusted)
+
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, clientIPRequest("/api/v3/foobar", test.remote, test.header, test.value))
+		require.Equal(t, test.status, rec.Code, test.name)
+	}
+
+	// Without authentication everything is let through
+	s := newClientIPTestServer(t, nil, iamSkipper(false, true), nil)
+
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, clientIPRequest("/api/v3/foobar", "127.0.0.1:1234", "X-Forwarded-For", "203.0.113.7"))
+	require.Equal(t, http.StatusNotFound, rec.Code)
 }

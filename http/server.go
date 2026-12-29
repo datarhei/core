@@ -41,6 +41,7 @@ import (
 	cfgstore "github.com/datarhei/core/v16/config/store"
 	"github.com/datarhei/core/v16/event"
 	"github.com/datarhei/core/v16/http/cache"
+	"github.com/datarhei/core/v16/http/clientip"
 	"github.com/datarhei/core/v16/http/errorhandler"
 	"github.com/datarhei/core/v16/http/fs"
 	"github.com/datarhei/core/v16/http/graph/resolver"
@@ -110,11 +111,14 @@ type Config struct {
 	ReadOnly         bool
 	Cluster          cluster.Cluster
 	IAM              iam.IAM
-	IAMSkipper       func(ip string) bool
-	Resources        resources.Resources
-	Compress         CompressConfig
-	Aliases          alias.Manager
-	Zones            zone.Manager
+	// IAMSkipper tells whether IAM is skipped for a client. The address is empty if
+	// the client is unknown, e.g. because the request comes from a proxy on the same
+	// host that isn't a trusted proxy.
+	IAMSkipper func(ip string) bool
+	Resources  resources.Resources
+	Compress   CompressConfig
+	Aliases    alias.Manager
+	Zones      zone.Manager
 }
 
 type CorsConfig struct {
@@ -276,7 +280,12 @@ func NewServer(config Config) (serverhandler.Server, error) {
 
 	s.middleware.iam = mwiam.NewWithConfig(mwiam.Config{
 		Skipper: func(c echo.Context) bool {
-			return config.IAMSkipper(c.RealIP())
+			ip := c.RealIP()
+			if clientip.FromUnknownProxy(c) {
+				ip = ""
+			}
+
+			return config.IAMSkipper(ip)
 		},
 		IAM:                  config.IAM,
 		Mounts:               mounts,
@@ -434,7 +443,15 @@ func NewServer(config Config) (serverhandler.Server, error) {
 	s.compress.mimetypes = config.Compress.MimeTypes
 	s.compress.minLength = config.Compress.MinLength
 
-	ipExtractor, err := newIPExtractor(config.TrustedProxies)
+	ipExtractor, err := clientip.NewExtractor(config.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
+	unknownProxy, err := clientip.NewUnknownProxyMiddleware(clientip.UnknownProxyConfig{
+		TrustedProxies: config.TrustedProxies,
+		Logger:         s.logger,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -444,6 +461,7 @@ func NewServer(config Config) (serverhandler.Server, error) {
 	s.router.HTTPErrorHandler = errorhandler.HTTPErrorHandler
 	s.router.Validator = validator.New()
 	s.router.IPExtractor = ipExtractor
+	s.router.Use(unknownProxy)
 	s.router.Use(s.middleware.log)
 	s.router.Use(s.middleware.autohead)
 	s.router.Use(newRecoverMiddleware(s.logger))
