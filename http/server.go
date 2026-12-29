@@ -74,24 +74,25 @@ import (
 var ListenAndServe = http.ListenAndServe
 
 type Config struct {
-	Logger        log.Logger
-	LogBuffer     log.BufferWriter
-	Restream      restream.Restreamer
-	Metrics       monitor.HistoryReader
-	Prometheus    prometheus.Reader
-	MimeTypesFile string
-	Filesystems   []fs.FS
-	IPLimiter     net.IPLimiter
-	Profiling     bool
-	Cors          CorsConfig
-	RTMP          rtmp.Server
-	SRT           srt.Server
-	JWT           jwt.JWT
-	Config        cfgstore.Store
-	Cache         cache.Cacher
-	Sessions      session.RegistryReader
-	Router        router.Router
-	ReadOnly      bool
+	Logger         log.Logger
+	LogBuffer      log.BufferWriter
+	Restream       restream.Restreamer
+	Metrics        monitor.HistoryReader
+	Prometheus     prometheus.Reader
+	MimeTypesFile  string
+	Filesystems    []fs.FS
+	IPLimiter      net.IPLimiter
+	TrustedProxies []string
+	Profiling      bool
+	Cors           CorsConfig
+	RTMP           rtmp.Server
+	SRT            srt.Server
+	JWT            jwt.JWT
+	Config         cfgstore.Store
+	Cache          cache.Cacher
+	Sessions       session.RegistryReader
+	Router         router.Router
+	ReadOnly       bool
 }
 
 type CorsConfig struct {
@@ -330,10 +331,15 @@ func NewServer(config Config) (Server, error) {
 		"image/svg+xml",
 	}
 
+	ipExtractor, err := newIPExtractor(config.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
 	s.router = echo.New()
 	s.router.HTTPErrorHandler = errorhandler.HTTPErrorHandler
 	s.router.Validator = validator.New()
-	s.router.IPExtractor = echo.ExtractIPDirect()
+	s.router.IPExtractor = ipExtractor
 	s.router.Use(s.middleware.log)
 	s.router.Use(middleware.RecoverWithConfig(middleware.RecoverConfig{
 		LogErrorFunc: func(c echo.Context, err error, stack []byte) error {

@@ -43,7 +43,8 @@ type Data struct {
 				Block []string `json:"block"`
 			} `json:"https"`
 		} `json:"access"`
-		Auth struct {
+		TrustedProxies []string `json:"trusted_proxies"`
+		Auth           struct {
 			Enable           bool   `json:"enable"`
 			DisableLocalhost bool   `json:"disable_localhost"`
 			Username         string `json:"username"`
@@ -187,7 +188,9 @@ func MergeV2toV3(data *Data, d *v2.Data) (*Data, error) {
 	data.Log = d.Log
 	data.DB = d.DB
 	data.Host = d.Host
-	data.API = d.API
+	data.API.ReadOnly = d.API.ReadOnly
+	data.API.Access = d.API.Access
+	data.API.Auth = d.API.Auth
 	data.RTMP = d.RTMP
 	data.SRT = d.SRT
 	data.FFmpeg = d.FFmpeg
@@ -270,7 +273,9 @@ func DowngradeV3toV2(d *Data) (*v2.Data, error) {
 	data.Log = d.Log
 	data.DB = d.DB
 	data.Host = d.Host
-	data.API = d.API
+	data.API.ReadOnly = d.API.ReadOnly
+	data.API.Access = d.API.Access
+	data.API.Auth = d.API.Auth
 	data.RTMP = d.RTMP
 	data.SRT = d.SRT
 	data.FFmpeg = d.FFmpeg

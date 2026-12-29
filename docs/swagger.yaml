@@ -135,6 +135,10 @@ definitions:
             type: object
           read_only:
             type: boolean
+          trusted_proxies:
+            items:
+              type: string
+            type: array
         type: object
       created_at:
         description: When this config has been persisted
@@ -1424,6 +1428,10 @@ definitions:
             type: object
           read_only:
             type: boolean
+          trusted_proxies:
+            items:
+              type: string
+            type: array
         type: object
       created_at:
         description: When this config has been persisted

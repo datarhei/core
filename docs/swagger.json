@@ -2195,6 +2195,12 @@
                         },
                         "read_only": {
                             "type": "boolean"
+                        },
+                        "trusted_proxies": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     }
                 },
@@ -4007,6 +4013,12 @@
                         },
                         "read_only": {
                             "type": "boolean"
+                        },
+                        "trusted_proxies": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     }
                 },
